@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.40
+// @version      3.41
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -56,7 +56,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.40';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.41';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -1180,9 +1180,11 @@
   // ---------- 经营时间（v3.40）：最早一条公开投稿到今天；悬停看第一条爆款 ----------
   // 同一个 medialist 接口按时间正序（desc=false）取，往后翻页（oid=上一页最后一条）一路找第一条爆款。
   // 注意：正序时接口会把不可见的视频（删除/私密/充电专属）从当页剔掉，ps=1 可能拿到空列表，所以先取 20 条、空了再取 100 条
-  // 爆款 = 播放量 ≥ max(10 万, 当前粉丝数)；删掉/私密的视频接口里没有，所以是「最早一条还公开的投稿」
+  // 爆款 = 异常值（v3.41，按用户要求）：播放 ≥ 之前最近 HIT_WIN 条视频播放中位数的 HIT_X 倍，且 ≥ HIT_MIN；前面至少 HIT_PRE 条做参照。
+  // 删掉/私密的视频接口里没有，所以是「最早一条还公开的投稿」
   const ascUrl = (mid, ps, oid) => `https://api.bilibili.com/x/v2/medialist/resource/list?type=1&biz_id=${mid}&ps=${ps}&direction=false&desc=false&otype=2${oid ? '&oid=' + oid : ''}`;
-  const SINCE_KEY = 'xtcols_since_v2', SINCE_TTL = 30 * 864e5, SINCE_MAX = 6000, HIT_PAGES = 10, HIT_PS = 100;
+  const SINCE_KEY = 'xtcols_since_v2', SINCE_TTL = 30 * 864e5, SINCE_MAX = 6000, HIT_PAGES = 10, HIT_PS = 100, HIT_WIN = 10, HIT_X = 5, HIT_MIN = 1e4, HIT_PRE = 3, HIT_RULE = 'out5w10m1e4';
+  const median = a => { const b = [...a].sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : 0; };
   const sinceCache = (() => { try { const o = JSON.parse(localStorage.getItem(SINCE_KEY) || '{}'); for (const k in o) if (!o[k] || Date.now() - o[k].at > (o[k].miss ? 864e5 : SINCE_TTL)) delete o[k]; return o; } catch (e) { return {}; } })();
   try { localStorage.removeItem('xtcols_since_v1'); } catch (e) {}   // v1 里有被误标成「无公开投稿」的记录，作废
   let sinceSaveT = 0;
@@ -1232,17 +1234,23 @@
   }
   // 第一条爆款：悬停时才找（要翻页），找过的记住；翻到 HIT_PAGES 页还没找到就记下位置，下次悬停接着往后找
   const hitJobs = {};
-  function findHit(id, fans, onStep) {
+  function findHit(id, onStep) {
     const c = sinceCache[id] || (sinceCache[id] = { t: 0, at: Date.now(), tUnknown: true });
-    const th = Math.max(1e5, +fans || 0);
+    const th = HIT_RULE;   // 规则改了，旧结果作废重找
     if (c.hit && c.hit.th === th && (c.hit.v || c.hit.done)) return Promise.resolve(c.hit);
     if (hitJobs[id]) return hitJobs[id];
     return (hitJobs[id] = (async () => {
-      const h = c.hit && c.hit.th === th ? c.hit : (c.hit = { th, n: 0, oid: '', v: null, done: false });
+      const h = c.hit && c.hit.th === th ? c.hit : (c.hit = { th, n: 0, oid: '', v: null, done: false, prev: [] });
+      if (!Array.isArray(h.prev)) h.prev = [];
       for (let pg = 0; pg < HIT_PAGES && !h.v && !h.done; pg++) {
         const d = await homeJ(ascUrl(id, HIT_PS, h.oid)); const l = (d && d.media_list) || [];
         if ((c.tUnknown || c.miss) && !h.oid && l[0]) { c.t = +l[0].pubtime || 0; delete c.tUnknown; delete c.miss; }
-        for (let i = 0; i < l.length; i++) { const v = l[i], play = +((v.cnt_info || {}).play) || 0; if (play >= th) { h.v = { bv: v.bv_id, title: v.title || '', cover: String(v.cover || '').replace(/^http:/, 'https:'), play, pub: +v.pubtime || 0, idx: h.n + i + 1 }; break; } }
+        for (let i = 0; i < l.length; i++) {
+          const v = l[i], play = +((v.cnt_info || {}).play) || 0;
+          const md = h.prev.length >= HIT_PRE ? median(h.prev) : 0;
+          if (md && play >= HIT_MIN && play >= md * HIT_X) { h.v = { bv: v.bv_id, title: v.title || '', cover: String(v.cover || '').replace(/^http:/, 'https:'), play, pub: +v.pubtime || 0, idx: h.n + i + 1, md, k: h.prev.length }; break; }
+          h.prev.push(play); if (h.prev.length > HIT_WIN) h.prev.shift();
+        }
         h.n += l.length; if (!h.v) { if (!l.length || !(d && d.has_more)) h.done = true; else h.oid = l[l.length - 1].id; }
         c.at = Date.now(); saveSince(); onStep && onStep(h);
         if (!h.v && !h.done) await new Promise(r => setTimeout(r, 350));
@@ -1903,28 +1911,28 @@
     a.onmouseleave = popHide;
   });
 
-  // 经营时间格：电脑悬停 / 手机点一下，弹出第一条爆款（播放量 ≥ max(10 万, 当前粉丝数)）
+  // 经营时间格：电脑悬停 / 手机点一下，弹出第一条爆款（播放突然明显高于之前的视频）
   let hitEl = null, hitId = '', hitShowT = 0, hitHideT = 0;
   const hitHide = () => { clearTimeout(hitShowT); clearTimeout(hitHideT); hitHideT = setTimeout(() => { if (hitEl) hitEl.remove(); hitEl = null; hitId = ''; }, MOB ? 0 : 250); };
   function hitShow(td) {
     const id = td.dataset.id; if (!id || SITE !== 'hh') return;
-    const row = findRow(id) || {}, fans = +row.follower || 0, th = Math.max(1e5, fans);
+
     clearTimeout(hitHideT); if (!hitEl) { hitEl = document.createElement('div'); hitEl.id = 'xtc-hit'; document.body.appendChild(hitEl); hitEl.onmouseenter = () => clearTimeout(hitHideT); hitEl.onmouseleave = hitHide; }
     hitId = id;
     const place = () => { if (MOB || !hitEl) return; const r = td.getBoundingClientRect(), h = hitEl.offsetHeight || 300; hitEl.style.left = Math.min(innerWidth - 312, Math.max(8, r.left)) + 'px'; hitEl.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px'; };
-    const rule = `爆款 = 播放 ≥ ${W(th)}（10万 和 粉丝数 取大）`;
+    const rule = `爆款 = 播放突然明显高于之前：≥ 前 ${HIT_WIN} 条播放中位数的 ${HIT_X} 倍，且 ≥ ${W(HIT_MIN)}（播放量是到今天的累计数）`;
     const paint = h => {
       if (!hitEl || hitId !== id) return;
       const c = sinceCache[id] || {};
       if (h && h.v) { const v = h.v, m = c.t ? sinceMonths(c.t) - sinceMonths(v.pub) : null;
         hitEl.innerHTML = `<div class="hd">第一条爆款</div><a href="https://www.bilibili.com/video/${esc(v.bv)}" target="_blank" rel="noopener"><img src="${/^https:\/\//.test(v.cover) ? esc(v.cover) + '@320w_200h_1c.webp' : ''}" referrerpolicy="no-referrer"><div class="tt">${esc(v.title)}</div></a>`
-          + `<div class="s">播放 <b style="color:#fb7299">${W(v.play)}</b> · ${ymd(v.pub)} 发布 · 第 ${v.idx} 条公开投稿${m != null ? ` · 开始投稿后第 ${m + 1} 个月` : ''}</div><div class="s" style="margin-top:4px">${rule}</div>`; }
-      else if (h && h.done) hitEl.innerHTML = `<div class="hd">还没有爆款</div><div class="s">全部 ${h.n} 条公开投稿里，没有播放 ≥ ${W(th)} 的视频</div><div class="s" style="margin-top:4px">${rule}</div>`;
+          + `<div class="s">播放 <b style="color:#fb7299">${W(v.play)}</b>${v.md ? `，是之前 ${v.k} 条中位数 ${W(v.md)} 的 <b>${(v.play / v.md).toFixed(v.play / v.md >= 10 ? 0 : 1)} 倍</b>` : ''}</div><div class="s">${ymd(v.pub)} 发布 · 第 ${v.idx} 条公开投稿${m != null ? ` · 开始投稿后第 ${m + 1} 个月` : ''}</div><div class="s" style="margin-top:4px">${rule}</div>`; }
+      else if (h && h.done) hitEl.innerHTML = `<div class="hd">还没有爆款</div><div class="s">全部 ${h.n} 条公开投稿里，没有哪条突然明显高于之前的视频</div><div class="s" style="margin-top:4px">${rule}</div>`;
       else hitEl.innerHTML = `<div class="hd">正在找第一条爆款…</div><div class="s">从最早的投稿往后翻，已看 ${h ? h.n : 0} 条${h && h.n >= HIT_PAGES * HIT_PS ? '（这次先翻到这里，再悬停一次接着往后找）' : ''}</div><div class="s" style="margin-top:4px">${rule}</div>`;
       place();
     };
-    const c0 = sinceCache[id]; paint(c0 && c0.hit && c0.hit.th === th ? c0.hit : null);
-    findHit(id, fans, paint).then(h => { paint(h); const td2 = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td.xtc-since`); if (td2) td2.innerHTML = sinceCell(id); })
+    const c0 = sinceCache[id]; paint(c0 && c0.hit && c0.hit.th === HIT_RULE ? c0.hit : null);
+    findHit(id, paint).then(h => { paint(h); const td2 = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td.xtc-since`); if (td2) td2.innerHTML = sinceCell(id); })
       .catch(e => { if (hitEl && hitId === id) { hitEl.innerHTML = `<div class="hd">没查到</div><div class="s">${biliBlocked(e) ? 'B站提示请求太频繁，过几分钟再试' : esc(e.message || '网络错误')}</div>`; place(); } });
   }
   document.addEventListener('mouseover', e => {
