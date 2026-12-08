@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.41
+// @version      3.42
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -56,7 +56,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.41';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.42';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -2158,6 +2158,12 @@
   #xtc-table{width:100%;border-collapse:collapse;background:#fff}
   #xtc-table th{position:sticky;top:var(--xtc-sticky-top,0px);background:#f5f6f7;font-weight:600;text-align:left;padding:10px 8px;border-bottom:1px solid #e5e6eb;white-space:nowrap;cursor:pointer;z-index:6}
   #xtc-table th.nosort{cursor:default}
+  /* 列宽（v3.42）：以前全靠浏览器自动分，多出的空间按内容比例分，「达人信息」列分得最多，名字右边空出一大块、各列间距不一。
+     现在达人信息列只占内容宽度（太长的副标题省略），其余 7 列平分剩下的宽度 */
+  html:not(.xtc-mob) #xtc-table th:first-child,html:not(.xtc-mob) #xtc-table tbody td:first-child{width:1%;white-space:nowrap}
+  html:not(.xtc-mob) #xtc-table th:not(:first-child){width:12.5%}
+  html:not(.xtc-mob) #xtc-table .xtc-au .xtc-sub{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+  html:not(.xtc-mob) #xtc-table .xtc-au .xtc-nick{display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
   #xtc-table td{padding:10px 8px;border-bottom:1px solid #f0f1f2;vertical-align:middle}
   #xtc-table tr:hover td{background:#fafbfc}
   .xtc-au{display:flex;gap:8px;align-items:center;min-width:200px}
