@@ -1,30 +1,19 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.42
+// @version      3.43
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
 // @match        https://www.xingtu.cn/*
 // @match        https://huahuo.bilibili.com/*
 // @run-at       document-start
-// @grant        GM_getValue
-// @grant        GM_setValue
-// @grant        GM_deleteValue
-// @grant        GM_xmlhttpRequest
-// @grant        unsafeWindow
-// @sandbox      JavaScript
-// @inject-into  page
-// @connect      api.github.com
-// @connect      gist.githubusercontent.com
-// @connect      raw.githubusercontent.com
-// @connect      trycloudflare.com
-// @connect      127.0.0.1
+// @grant        none
 // ==/UserScript==
 (function () {
   'use strict';
-  // v3.36 起用 GM 接口：GitHub 令牌、中转密钥存在油猴自己的存储里（网页脚本读不到），GitHub/中转请求走 GM_xmlhttpRequest（网页改写 fetch 也截不到请求头）
-  // PW = 真实网页 window：改写 fetch/XHR、挂调试变量都要挂在它上面；油猴管理器不支持 GM 接口时自动退回旧办法（localStorage + 网页 fetch）
+  // v3.43：退回 @grant none（直接跑在网页里）。v3.36~3.42 用过 GM 沙箱，手机 Firefox 上沙箱里的脚本改不了网页的请求函数、读不到 Vue 数据，整个插件失效。
+  // 下面的 GM 封装保留：没有 GM 接口时自动走 localStorage + 网页 fetch（也就是现在的情况）；PW 就是网页 window
   const PW = typeof unsafeWindow !== 'undefined' && unsafeWindow ? unsafeWindow : window;
   if (PW.__xtCols) return; PW.__xtCols = true;
   const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
@@ -41,7 +30,7 @@
   // 和 fetch 用法一样的请求函数，走 GM_xmlhttpRequest（不经过网页的 fetch，也不受跨域限制）；不支持时退回网页 fetch
   const PF = PW.fetch;
   const gmFetch = (url, opt = {}) => {
-    if (!HAS_GMX) return PF.call(PW, url, opt);
+    if (!HAS_GMX) { const o = Object.assign({}, opt); if (o.timeout && !o.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) o.signal = AbortSignal.timeout(o.timeout); delete o.timeout; return PF.call(PW, url, o); }   // 网页 fetch 没有 timeout 参数：换成 AbortSignal
     return new Promise((res, rej) => {
       let x = null; const sig = opt.signal;
       if (sig && sig.aborted) return rej(new DOMException('aborted', 'AbortError'));
@@ -56,7 +45,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.42';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.43';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -185,7 +174,7 @@
   const DAY = 864e5, CACHE_DAYS = 30;
   // GitHub「修改 Gist」整个账号 100 次/小时。本设备（星图、花火两个站点、所有标签页合计）每小时最多 40 次：计数存在油猴存储里，两个域名共用一份
   // （以前存在 localStorage，按域名各算一份，两台设备 × 两个站点最多 160 次，会超账号上限）。补查心跳只能用到 40-GW_RESERVE 次，剩下的留给收藏同步
-  const GW_KEY = 'xtcols_gw', GW_MAX = 40, GW_RESERVE = 10;
+  const GW_KEY = 'xtcols_gw', GW_MAX = 25, GW_RESERVE = 6;   // v3.43 退回 localStorage 后计数又按域名分开：2 台设备 × 2 个站点 × 25 = 100，不超账号上限
   const gwTake = (reserve = 0) => { let a = gmGet(GW_KEY, null); if (!Array.isArray(a)) { try { a = JSON.parse(localStorage.getItem(GW_KEY) || '[]'); } catch (e) { a = []; } } const now = Date.now(); a = a.filter(t => now - t < 3600e3); if (a.length >= GW_MAX - reserve) return false; a.push(now); gmSet(GW_KEY, a); return true; };
   // 按天计的额度计数键（xtcols_views_账号_日期 等）只留 7 天，免得 localStorage 写满后收藏、屏蔽名单静默保存失败
   try { const cut = new Date(Date.now() - 7 * 864e5 + 8 * 3600e3).toISOString().slice(0, 10); for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i), m = k && k.match(/^xtcols_(views|search|viewcap)_.+_(\d{4}-\d{2}-\d{2})$/); if (m && m[2] < cut) localStorage.removeItem(k); } } catch (e) {}
