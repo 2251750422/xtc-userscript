@@ -1,20 +1,62 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.35
+// @version      3.36
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
 // @match        https://www.xingtu.cn/*
 // @match        https://huahuo.bilibili.com/*
 // @run-at       document-start
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @sandbox      JavaScript
+// @inject-into  page
+// @connect      api.github.com
+// @connect      gist.githubusercontent.com
+// @connect      raw.githubusercontent.com
+// @connect      trycloudflare.com
+// @connect      127.0.0.1
 // ==/UserScript==
 (function () {
   'use strict';
-  if (window.__xtCols) return; window.__xtCols = true;
+  // v3.36 起用 GM 接口：GitHub 令牌、中转密钥存在油猴自己的存储里（网页脚本读不到），GitHub/中转请求走 GM_xmlhttpRequest（网页改写 fetch 也截不到请求头）
+  // PW = 真实网页 window：改写 fetch/XHR、挂调试变量都要挂在它上面；油猴管理器不支持 GM 接口时自动退回旧办法（localStorage + 网页 fetch）
+  const PW = typeof unsafeWindow !== 'undefined' && unsafeWindow ? unsafeWindow : window;
+  if (PW.__xtCols) return; PW.__xtCols = true;
+  const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+  const HAS_GMX = typeof GM_xmlhttpRequest === 'function';
+  // 跨站点共享的存储（星图、花火两个域名共用一份；localStorage 是按域名分开的）
+  const gmGet = (k, d) => { if (HAS_GM) { try { const v = GM_getValue(k); return v === undefined ? d : v; } catch (e) {} } try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const gmSet = (k, v) => { if (HAS_GM) { try { GM_setValue(k, v); return; } catch (e) {} } try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const gmDel = k => { if (HAS_GM) { try { GM_deleteValue(k); } catch (e) {} } };
+  // 机密（GitHub 令牌）：有 GM 就只存在 GM 里，并把以前存在网页 localStorage 里的那份搬过来删掉
+  const SECRET_GH = 'xtcols_gh';
+  if (HAS_GM) { try { const old = localStorage.getItem(SECRET_GH); if (old) { if (!GM_getValue(SECRET_GH)) GM_setValue(SECRET_GH, old); localStorage.removeItem(SECRET_GH); } } catch (e) {} }
+  const ghTok = () => { if (HAS_GM) { try { return GM_getValue(SECRET_GH) || ''; } catch (e) {} } return localStorage.getItem(SECRET_GH) || ''; };
+  const ghTokSet = t => { if (HAS_GM) { try { GM_setValue(SECRET_GH, t); localStorage.removeItem(SECRET_GH); return; } catch (e) {} } localStorage.setItem(SECRET_GH, t); };
+  // 和 fetch 用法一样的请求函数，走 GM_xmlhttpRequest（不经过网页的 fetch，也不受跨域限制）；不支持时退回网页 fetch
+  const PF = PW.fetch;
+  const gmFetch = (url, opt = {}) => {
+    if (!HAS_GMX) return PF.call(PW, url, opt);
+    return new Promise((res, rej) => {
+      let x = null; const sig = opt.signal;
+      if (sig && sig.aborted) return rej(new DOMException('aborted', 'AbortError'));
+      const mk = r => { const hs = {}; String(r.responseHeaders || '').split(/\r?\n/).forEach(l => { const i = l.indexOf(':'); if (i > 0) hs[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim(); }); const t = r.responseText || ''; return { ok: r.status >= 200 && r.status < 300, status: r.status, headers: { get: n => hs[String(n).toLowerCase()] ?? null }, text: () => Promise.resolve(t), json: () => Promise.resolve().then(() => JSON.parse(t)) }; };
+      try {
+        x = GM_xmlhttpRequest({ method: opt.method || 'GET', url, headers: opt.headers || {}, data: opt.body, anonymous: true, nocache: opt.cache === 'no-store', timeout: opt.timeout || 60000,
+          onload: r => res(mk(r)), onerror: () => rej(new TypeError('network error')), ontimeout: () => rej(new DOMException('timeout', 'TimeoutError')), onabort: () => rej(new DOMException('aborted', 'AbortError')) });
+      } catch (e) { return rej(e); }
+      if (sig) sig.addEventListener('abort', () => { try { x && x.abort && x.abort(); } catch (e) {} }, { once: true });
+    });
+  };
+  // GitHub API：令牌只在这里拼进请求头
+  const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.35';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.36';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -25,7 +67,7 @@
     if (t) u.searchParams.delete('xtcgh');
     const hm = u.hash.match(/[#?&]xtcgh=([^&#]*)/);   // 支持 #xtcgh=令牌 和 #/upper/index?xtcgh=令牌
     if (hm) { t = t || decodeURIComponent(hm[1]); const h = u.hash.replace(/([#?&])xtcgh=[^&#]*&?/, '$1').replace(/[?&]$/, ''); u.hash = h === '#' ? '' : h; }
-    if (t) { localStorage.setItem('xtcols_gh', t); localStorage.removeItem('xtcols_gh_off'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
+    if (t) { ghTokSet(t); localStorage.removeItem('xtcols_gh_off'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
   } catch (e) {}
   // 手机浏览器（Firefox「辅助功能 → 字体大小」跟随系统字号）会把网页字整体放大，导致切字：先锁 100%，锁不住就量出放大倍数整体缩回去
   if (MOB) {
@@ -39,7 +81,7 @@
     const st = document.createElement('style');
     st.textContent = 'html.xtc-mob,html.xtc-mob body{-moz-text-size-adjust:none!important;-webkit-text-size-adjust:none!important;text-size-adjust:none!important}html.xtc-mob *{max-height:999999px}';
     (document.head || document.documentElement).appendChild(st);
-    window.__xtcZoomInfo = '';
+    PW.__xtcZoomInfo = '';
     const lockTSA = el => { if (!el) return; for (const k of ['-webkit-text-size-adjust', 'text-size-adjust', '-moz-text-size-adjust']) el.style.setProperty(k, 'none', 'important'); };
     const fixZoom = () => {
       const b = document.body; if (!b) return;
@@ -49,21 +91,21 @@
       const r = Math.abs(rh - 1) > Math.abs(rc - 1) ? rh : rc;   // 实际渲染高度 和 样式数值，哪个偏得多用哪个
       const z = Math.abs(r - 1) > 0.04 ? Math.round(1000 / r) / 1000 : 1;
       if (z !== 1) h.style.zoom = z;
-      window.__xtcZoomInfo = `字体${Math.round(r * 100)}%${z !== 1 ? '→已校正' : ''}（高${rh.toFixed(2)} 值${rc.toFixed(2)}）`;
-      window.__xtcR = rc; showTag();
+      PW.__xtcZoomInfo = `字体${Math.round(r * 100)}%${z !== 1 ? '→已校正' : ''}（高${rh.toFixed(2)} 值${rc.toFixed(2)}）`;
+      PW.__xtcR = rc; showTag();
     };
     // 显示的小字：浏览器字体缩放倍数 + 校正后实际看到的字号（computed 字号 × 页面缩放）
     const showTag = () => { const tag = document.getElementById('xtc-mver'); if (!tag) return; const z = parseFloat(document.documentElement.style.zoom) || 1;
-      const nv = window.__xtcNewVer, t = 'v' + XTC_VER + (window.__xtcSyncTxt ? ' · ' + window.__xtcSyncTxt : '') + ((() => { try { return hhJob.rt(); } catch (e) { return false; } })() ? ' · 实时 ✓' : '') + (z !== 1 ? ' · 字号已校正' : '');
+      const nv = PW.__xtcNewVer, t = 'v' + XTC_VER + (PW.__xtcSyncTxt ? ' · ' + PW.__xtcSyncTxt : '') + ((() => { try { return hhJob.rt(); } catch (e) { return false; } })() ? ' · 实时 ✓' : '') + (z !== 1 ? ' · 字号已校正' : '');
       const h = (nv ? `<a class="xtc-upd">有新版 v${nv}，点此更新</a> · ` : '') + t.replace(/[<>&]/g, ''); if (tag.dataset.h !== h) { tag.dataset.h = h; tag.innerHTML = h; } };
     // 页面打开期间每 1.5 秒复查：浏览器字体滑块拖动后自动重新校正（computed 字号不受页面 zoom 影响，可以直接比）
     setInterval(() => {
       const b = document.body; if (!b || document.hidden) return;
       const s = document.createElement('div'); s.textContent = '国'; s.style.cssText = 'position:absolute;left:-9999px;top:0;font-size:20px;line-height:1';
       b.appendChild(s); const rc = parseFloat(getComputedStyle(s).fontSize) / 20; s.remove();
-      if (window.__xtcR != null && Math.abs(rc - window.__xtcR) > 0.02) fixZoom(); else showTag();
+      if (PW.__xtcR != null && Math.abs(rc - PW.__xtcR) > 0.02) fixZoom(); else showTag();
     }, 1500);
-    window.__xtcFixZoom = fixZoom;
+    PW.__xtcFixZoom = fixZoom;
     [1500, 4000].forEach(t => setTimeout(fixZoom, t));
     if (document.body) fixZoom(); else document.addEventListener('DOMContentLoaded', fixZoom);
     addEventListener('resize', () => setTimeout(fixZoom, 300));
@@ -141,16 +183,17 @@
   }, true);
   // 本地数据库（IndexedDB，容量大）：扫过的列表页、达人视频数据保存 30 天
   const DAY = 864e5, CACHE_DAYS = 30;
-  // 本设备每小时最多写 Gist 40 次（收藏/扫描数据/补查心跳共用，各标签页共享，记在 localStorage）。GitHub 整个账号上限 100 次/小时，两台设备合计也不会超
-  const GW_KEY = 'xtcols_gw', GW_MAX = 40;
-  const gwTake = () => { let a = []; try { a = JSON.parse(localStorage.getItem(GW_KEY) || '[]'); } catch (e) {} const now = Date.now(); a = a.filter(t => now - t < 3600e3); if (a.length >= GW_MAX) return false; a.push(now); try { localStorage.setItem(GW_KEY, JSON.stringify(a)); } catch (e) {} return true; };
+  // GitHub「修改 Gist」整个账号 100 次/小时。本设备（星图、花火两个站点、所有标签页合计）每小时最多 40 次：计数存在油猴存储里，两个域名共用一份
+  // （以前存在 localStorage，按域名各算一份，两台设备 × 两个站点最多 160 次，会超账号上限）。补查心跳只能用到 40-GW_RESERVE 次，剩下的留给收藏同步
+  const GW_KEY = 'xtcols_gw', GW_MAX = 40, GW_RESERVE = 10;
+  const gwTake = (reserve = 0) => { let a = gmGet(GW_KEY, null); if (!Array.isArray(a)) { try { a = JSON.parse(localStorage.getItem(GW_KEY) || '[]'); } catch (e) { a = []; } } const now = Date.now(); a = a.filter(t => now - t < 3600e3); if (a.length >= GW_MAX - reserve) return false; a.push(now); gmSet(GW_KEY, a); return true; };
   // 按天计的额度计数键（xtcols_views_账号_日期 等）只留 7 天，免得 localStorage 写满后收藏、屏蔽名单静默保存失败
   try { const cut = new Date(Date.now() - 7 * 864e5 + 8 * 3600e3).toISOString().slice(0, 10); for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i), m = k && k.match(/^xtcols_(views|search|viewcap)_.+_(\d{4}-\d{2}-\d{2})$/); if (m && m[2] < cut) localStorage.removeItem(k); } } catch (e) {}
   let idbDirty = false;
   const idb = (() => {
     let p; const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('xtcols', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => { p = null; rej(r.error); }; }));
     return {
-      get: k => open().then(db => new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); })).catch(() => undefined),
+      get: (k, strict) => open().then(db => new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => strict ? rej(q.error) : res(undefined); })).catch(e => { if (strict) throw e; return undefined; }),   // strict：读失败要抛出（区分「没有数据」和「读不出来」）
       set: (k, v) => { idbDirty = true; return open().then(db => new Promise(res => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = tx.onerror = () => res(); })).catch(() => {}); },
       all: () => open().then(db => new Promise(res => { const st = db.transaction('kv').objectStore('kv'), out = []; const c = st.openCursor(); c.onsuccess = () => { const cur = c.result; if (cur) { out.push([cur.key, cur.value]); cur.continue(); } else res(out); }; c.onerror = () => res(out); })).catch(() => []),
       del: k => { idbDirty = true; return open().then(db => new Promise(res => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); tx.oncomplete = tx.onerror = () => res(); })).catch(() => {}); },
@@ -171,26 +214,31 @@
   }
   function flushPageCache() {
     clearTimeout(pcTimer);
+    if (!pcLoaded || pcLoadFail) { if (!pcLoaded) savePageCache(); return; }   // 还没读完就等读完；读失败就不写（不然会用只有本次新页的缓存覆盖整份 30 天数据）
     (() => {
       const cur = view ? scanKey(view.fk) + '#' : '\u0000';
       if (pageCache.size > PC_MAX) { for (const k of [...pageCache.keys()].filter(k => !k.startsWith(cur)).sort((a, b) => (pageTs.get(a) || 0) - (pageTs.get(b) || 0))) { if (pageCache.size <= PC_MAX) break; pageCache.delete(k); pageTs.delete(k); } pcVer++; }   // 按抓取时间淘汰最旧的
       idb.set('pagecache', { pages: [...pageCache].map(([k, l]) => [k, l, pageTs.get(k) || Date.now()]), totals: [...totals] });
     })();
   }
-  let pcLoaded = false;
-  const pcReady = idb.get('pagecache').then(c => {
+  let pcLoaded = false, pcLoadFail = false;
+  const pcReady = idb.get('pagecache', true).then(c => {
     const cut = Date.now() - CACHE_DAYS * DAY;
     if (c && c.pages) for (const [k, l, ts] of c.pages) if (ts > cut && !pageCache.has(k)) { pageCache.set(k, l); pageTs.set(k, ts); } pcVer++;
     if (c && c.totals) for (const [k, v] of c.totals) if (!totals.has(k)) totals.set(k, v);
     try { localStorage.removeItem('xtcols_pagecache_v1'); } catch (e) {}
-  }).catch(() => {}).finally(() => { pcLoaded = true; schedule(); });
+  }).catch(() => { pcLoadFail = true; }).finally(() => { pcLoaded = true; schedule(); });
   // 某组条件下已扫页的最早抓取日期（显示「数据日期」用）
   function groupDate(sk, upto) { let t = Infinity; for (let n = 1; n <= upto; n++) { const ts = pageTs.get(sk + '#' + n); if (ts && ts < t) t = ts; } return t; }
   function clearGroup(sk) {
     const base = sk.endsWith('|exp') ? sk.slice(0, -4) : sk;
     for (const k of [...pageCache.keys()]) if (k.startsWith(sk + '#') || k.startsWith(base + '#')) { pageCache.delete(k); pageTs.delete(k); } pcVer++;
-    totals.delete(sk); totals.delete(base); savePageCache();
+    totals.delete(sk); totals.delete(base); grpClr[sk] = grpClr[base] = Date.now(); saveGrpClr(); savePageCache();
   }
+  // 「重新扫描」的时间（组 → 时间）：跨设备同步时，比这个时间早的页一律作废，免得另一台设备把旧页、旧总人数又推回来（保留 30 天）
+  const GRP_CLR_KEY = 'xtcols_grpclr';
+  const grpClr = (() => { try { const o = JSON.parse(localStorage.getItem(GRP_CLR_KEY) || '{}'); for (const k in o) if (!(Date.now() - o[k] < 30 * 864e5)) delete o[k]; return o; } catch (e) { return {}; } })();
+  function saveGrpClr() { try { localStorage.setItem(GRP_CLR_KEY, JSON.stringify(grpClr)); } catch (e) {} }
   const totals = new Map();    // fk → 总人数
   const reqTpl = new Map();    // fk → 原始请求模板 {url, headers, body}
   const MAX_SCAN = 100;        // 每组筛选条件默认最多扫描的页数（每页 20 人）；点「继续完整扫描」后不设上限
@@ -204,7 +252,7 @@
     if (Date.now() - (+sessionStorage.getItem('xtcols_switched_at') || 0) < 60000) { switchState = 'all'; schedule(); return; }   // 刚切过号又没额度：不再连环切换刷新
     switchState = 'switching'; schedule(); sessionStorage.setItem('xtcols_switched_at', String(Date.now()));
     try {
-      const r = await (await F.call(window, 'http://127.0.0.1:17892/switch?from=' + encodeURIComponent(acct || ''), { method: 'POST' })).json();
+      const r = await (await F.call(PW, 'http://127.0.0.1:17892/switch?from=' + encodeURIComponent(acct || ''), { method: 'POST' })).json();
       if (r.ok) { switchState = 'switched:' + r.account; schedule(); sessionStorage.setItem('xtcols_switched', r.account); setTimeout(() => location.reload(), 1500); }
       else { switchState = r.reason === 'all_exhausted' ? 'all' : 'nosvc'; schedule(); }
     } catch (e) { console.warn('[星图列] 账号切换服务不可用', e); switchState = 'nosvc'; schedule(); }
@@ -213,7 +261,7 @@
   function quotaText(bv) {
     if (switchState === 'switching') return '（' + PN + '本账号今日搜索次数已达上限，正在自动切换到下一个账号…）';
     if (switchState.startsWith('switched:')) return `（已切换到「${switchState.slice(9)}」，正在刷新继续扫描…）`;
-    if (switchState === 'all') return `（所有${PN}账号今日搜索次数都已达上限，扫描停在${bv.scanned}/${bv.scanMax}页，有${bv.good}个符合条件的达人；明天恢复）`;
+    if (switchState === 'all') return `（刚切换的${PN}账号也没有搜索次数了，已停止自动切换，扫描停在${bv.scanned}/${bv.scanMax}页，有${bv.good}个符合条件的达人；明天恢复）`;
     return `（${PN}今日搜索次数已达上限，扫描已停在${bv.scanned}/${bv.scanMax}页，有${bv.good}个符合条件的达人；明天恢复）`;
   }
   const scanLimit = new Map(); // 扫描键 → 本组条件的扫描上限
@@ -248,7 +296,16 @@
   const mxOpen = new Set();   // 展开着的矩阵组
   let hideZero = localStorage.getItem('xtcols_show_zero') !== '1';   // 默认隐藏近30天 0 单的达人
   const mcnCache = (() => { try { return JSON.parse(localStorage.getItem(MCN_CACHE_KEY) || '{}'); } catch (e) { return {}; } })();
-  const saveMcn = () => { try { localStorage.setItem(MCN_CACHE_KEY, JSON.stringify(mcnCache)); } catch (e) {} };
+  // MCN 缓存以前只增不减、永不过期：UP 换了 MCN 还显示旧的，还和收藏/屏蔽名单抢 localStorage。现在每条记录查到的时间，30 天过期，最多留最新 8000 条
+  const MCN_TS_KEY = 'xtcols_mcn_ts_v1', MCN_TTL = 30 * 864e5, MCN_MAX = 8000;
+  const mcnTs = (() => { try { return JSON.parse(localStorage.getItem(MCN_TS_KEY) || '{}'); } catch (e) { return {}; } })();
+  const saveMcn = () => {
+    const now = Date.now(); for (const id in mcnCache) if (!mcnTs[id]) mcnTs[id] = now;
+    for (const id in mcnTs) if (!(id in mcnCache) || now - mcnTs[id] > MCN_TTL) { delete mcnTs[id]; delete mcnCache[id]; }
+    const ids = Object.keys(mcnTs); if (ids.length > MCN_MAX) for (const id of ids.sort((a, b) => mcnTs[a] - mcnTs[b]).slice(0, ids.length - MCN_MAX)) { delete mcnTs[id]; delete mcnCache[id]; }
+    try { localStorage.setItem(MCN_CACHE_KEY, JSON.stringify(mcnCache)); localStorage.setItem(MCN_TS_KEY, JSON.stringify(mcnTs)); } catch (e) {}
+  };
+  { let n = 0; const now = Date.now(); for (const id in mcnCache) { if (!mcnTs[id]) { mcnTs[id] = now; n++; } else if (now - mcnTs[id] > MCN_TTL) n++; } if (n) setTimeout(saveMcn, 5000); }   // 老数据从今天起算 30 天
 
   // ---------- 1. 拦截页面自己的搜索请求 ----------
   // 请求体去掉分页参数 = 这组筛选条件的指纹
@@ -281,9 +338,9 @@
 
     } catch (e) { console.warn('[星图列] 解析失败', e); }
   }
-  const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send, XH = XMLHttpRequest.prototype.setRequestHeader;
-  XMLHttpRequest.prototype.open = function (m, u) { this.__xtUrl = String(u || ''); this.__xtH = {}; return XO.apply(this, arguments); };
-  XMLHttpRequest.prototype.setRequestHeader = function (k, v) { if (this.__xtH) this.__xtH[k] = v; return XH.apply(this, arguments); };
+  const XO = PW.XMLHttpRequest.prototype.open, XS = PW.XMLHttpRequest.prototype.send, XH = PW.XMLHttpRequest.prototype.setRequestHeader;
+  PW.XMLHttpRequest.prototype.open = function (m, u) { this.__xtUrl = String(u || ''); this.__xtH = {}; return XO.apply(this, arguments); };
+  PW.XMLHttpRequest.prototype.setRequestHeader = function (k, v) { if (this.__xtH) this.__xtH[k] = v; return XH.apply(this, arguments); };
   function withPrefilter(body) {
     if (SITE === 'hh') return body;
     if (!hideZero || !allInds || typeof body !== 'string') return body;
@@ -294,23 +351,25 @@
       return JSON.stringify(b);
     } catch (e) { return body; }
   }
-  XMLHttpRequest.prototype.send = function (body) {
-    if (this.__xtUrl.includes('/gw/api/') && !this.__xtUrl.includes(SEARCH_API)) this.addEventListener('load', () => { try { checkViewCap(this.responseText); } catch (e) {} });
-    if (!this.__xtSkip && this.__xtUrl.includes(SEARCH_API)) {
+  PW.XMLHttpRequest.prototype.send = function (body) {
+    const xu = this.__xtUrl || '';   // 页面在插件之前拿到了原生 open 时这里是空的：不能报错，否则整个网站的 XHR 都发不出去
+    if (xu.includes('/gw/api/') && !xu.includes(SEARCH_API)) this.addEventListener('load', () => { try { checkViewCap(this.responseText); } catch (e) {} });
+    if (!this.__xtSkip && xu.includes(SEARCH_API)) {
       body = withPrefilter(body); arguments[0] = body; onSearchSent();
-      const u = this.__xtUrl, h = this.__xtH, b = typeof body === 'string' ? body : '';
+      const u = xu, h = this.__xtH || {}, b = typeof body === 'string' ? body : '';
       this.addEventListener('load', () => onSearch(this.responseText, u, h, b));
     }
     return XS.apply(this, arguments);
   };
-  const F = window.fetch;
-  if (F) window.fetch = function (input, init) {
+  const F = PW.fetch;
+  if (F) PW.fetch = function (input, init) {
     const p = F.apply(this, arguments);
     const u = typeof input === 'string' ? input : (input && input.url) || '';
     if (u.includes(SEARCH_API)) {
-      const h = {}; try { new Headers((init && init.headers) || {}).forEach((v, k) => { h[k] = v; }); } catch (e) {}
-      const b = init && typeof init.body === 'string' ? init.body : '';
-      p.then(r => r.clone().text().then(t => onSearch(t, u, h, b))).catch(() => {});
+      const h = {}; try { new Headers((init && init.headers) || (input && typeof input === 'object' && input.headers) || {}).forEach((v, k) => { h[k] = v; }); } catch (e) {}
+      // 网站改用 fetch(new Request(url, {body})) 时请求体在 Request 对象里：克隆出来读，不然拿不到筛选条件、后台补齐会静默失效
+      const bP = init && typeof init.body === 'string' ? Promise.resolve(init.body) : (input && typeof input === 'object' && typeof input.clone === 'function' && !(init && init.body) ? input.clone().text().catch(() => '') : Promise.resolve(''));
+      p.then(r => Promise.all([r.clone().text(), bP]).then(([t, b]) => onSearch(t, u, h, b))).catch(() => {});
     }
     return p;
   };
@@ -318,7 +377,7 @@
   // ---------- 1a. 额度显示：查看达人资料（每天 500 位，按当天打开过的不同达人主页计）+ 搜索次数 ----------
   const VIEW_LIMIT = 500;
   let acct = 'default';
-  const acctReady = F && SITE === 'xt' && !MOB ? F.call(window, 'http://127.0.0.1:17892/status').then(r => r.json()).then(j => { if (j && j.current) acct = j.current; }).catch(() => {}) : Promise.resolve();
+  const acctReady = F && SITE === 'xt' && !MOB ? F.call(PW, 'http://127.0.0.1:17892/status').then(r => r.json()).then(j => { if (j && j.current) acct = j.current; }).catch(() => {}) : Promise.resolve();
   const qKey = k => `xtcols_${k}_${acct}_${bjDay()}`;
   const viewedList = () => { try { return JSON.parse(localStorage.getItem(qKey('views')) || '[]'); } catch (e) { return []; } };
   const searchCount = () => Number(localStorage.getItem(qKey('search')) || 0);
@@ -387,10 +446,10 @@
     if (SITE === 'hh') {   // 花火页面替换了 XMLHttpRequest，原生 XHR 方法用不了，改用 fetch
       onSearchSent();
       const h = Object.assign({ 'content-type': 'application/json' }, headers || {});
-      return F.call(window, url, { method: 'POST', credentials: 'include', headers: h, body, signal: AbortSignal.timeout(15000) }).then(r => r.json());
+      return F.call(PW, url, { method: 'POST', credentials: 'include', headers: h, body, signal: AbortSignal.timeout(15000) }).then(r => r.json());
     }
     return new Promise((res, rej) => {
-      const x = new XMLHttpRequest(); x.__xtSkip = true; XO.call(x, 'POST', url); x.withCredentials = true; onSearchSent();
+      const x = new PW.XMLHttpRequest(); x.__xtSkip = true; XO.call(x, 'POST', url); x.withCredentials = true; onSearchSent();
       for (const [k, v] of Object.entries(headers || {})) { try { XH.call(x, k, v); } catch (e) {} }
       x.timeout = 15000;
       x.onload = () => { try { res(JSON.parse(x.responseText)); } catch (e) { rej(e); } };
@@ -432,7 +491,7 @@
     const API = '/commercialorder/api/web_api/v1/advertiser/new_favorites/', NAME = '收入视角·收藏';
     const MIG = 'xtcols_favsync_v1';   // 本设备是否已把本地收藏合并上云（只做一次，之后以云端为准）
     let fid = 0, fileOf = {}, busy = null, lastPull = 0, ops = 0, sig = '';
-    const j = async (path, body) => { const r = await F.call(window, API + path, body ? { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : { credentials: 'include' }); const d = await r.json(); if (!d || d.code !== 0) throw new Error((d && d.message) || 'fail'); return d.result; };
+    const j = async (path, body) => { const r = await F.call(PW, API + path, body ? { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : { credentials: 'include' }); const d = await r.json(); if (!d || d.code !== 0) throw new Error((d && d.message) || 'fail'); return d.result; };
     const folder = async () => {
       if (fid) return fid;
       const find = async () => { const r = await j('list/get?page=1&size=50&folder_name=' + encodeURIComponent(NAME)); const f = ((r && r.data) || []).find(x => x.folder_name === NAME); return f ? f.folder_id : 0; };
@@ -458,21 +517,25 @@
     // ===== 收藏存在用户自己的 GitHub 私密 Gist（v3.00 起）：不跟花火账号走，换号收藏不丢 =====
     // 令牌只有 gist 权限，存在本设备 localStorage；手机首次用「#xtcgh=令牌」链接打开花火写入（放 # 后面，不会发给 B站服务器）
     const GH_KEY = 'xtcols_gh', GIST_KEY = 'xtcols_gist', TOMB_KEY = 'xtcols_favtomb_v1', GDESC = '收入视角·收藏同步（请勿删除）', GFILE = 'xtc_favs.json';
-    const tok = () => localStorage.getItem(GH_KEY) || '';
+    const tok = ghTok;
     const tomb = (() => { try { return JSON.parse(localStorage.getItem(TOMB_KEY) || '{}'); } catch (e) { return {}; } })();   // 取消收藏的记录 id → 时间，用来在多台设备之间合并
     for (const k in tomb) if (Date.now() - tomb[k] > 90 * 864e5) delete tomb[k];   // 取消收藏的记录只留 90 天
     const saveTomb = () => { try { localStorage.setItem(TOMB_KEY, JSON.stringify(tomb)); } catch (e) {} };
     let gid = localStorage.getItem(GIST_KEY) || '', etag = '', gbusy = null, ghDead = false, gOk = false, gBack = 0, gidP = null;   // gOk：本次打开后云同步成功过；gBack：403/5xx 后暂停到这个时间
     const gh = async (path, opt = {}) => {
-      const r = await F.call(window, 'https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + tok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
+      const r = await ghFetch(path, opt);
       if (r.status === 304 || r.status === 404) return { s: r.status };
       if (r.status === 401) { if (!ghDead) { ghDead = true; toast('收藏云同步的 GitHub 令牌失效了，收藏暂时只存在本机'); } throw new Error('GitHub 401'); }
       if (!r.ok) { if (r.status === 403 || r.status === 429) { const rs = +r.headers.get('x-ratelimit-reset'); gBack = rs ? rs * 1000 + 5000 : Date.now() + 600e3; } else if (r.status >= 500) gBack = Date.now() + 60000; throw new Error('GitHub ' + r.status); }   // 额度用完按重置时间等，服务出错歇 1 分钟
       return { s: r.status, etag: r.headers.get('etag') || '', d: await r.json() };
     };
-    const ensureGist = () => gid ? Promise.resolve(gid) : (gidP || (gidP = ensureGist0().finally(() => { gidP = null; })));   // 同时多处调用只建一个
+    let gChecked = false;   // 每次打开页面重新列一遍（两台设备同时首次运行各建了一个时，也会归到最早建的那个）
+    const ensureGist = () => gid && gChecked ? Promise.resolve(gid) : (gidP || (gidP = ensureGist0().finally(() => { gidP = null; })));   // 同时多处调用只建一个
     const ensureGist0 = async () => {
-      for (let pg = 1; pg <= 10 && !gid; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === GDESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g) gid = g.id; if (d.length < 100) break; }   // 有多个同名的取最早建的，各设备选同一个
+      let found = null;
+      try { for (let pg = 1; pg <= 10; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === GDESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g && (!found || String(g.created_at) < found.c)) found = { id: g.id, c: String(g.created_at) }; if (d.length < 100) break; } }   // 有多个同名的取最早建的，各设备选同一个
+      catch (e) { if (gid) return gid; throw e; }
+      gChecked = true; if (found && found.id !== gid) { gid = found.id; etag = ''; }
       if (!gid) { if (!gwTake()) throw new Error('写入预算已用完'); const r = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: GDESC, public: false, files: { [GFILE]: { content: '{"v":1,"items":{}}' } } }) }); gid = r.d.id; }
       localStorage.setItem(GIST_KEY, gid); return gid;
     };
@@ -480,9 +543,9 @@
       const id = await ensureGist();
       const r = await gh('/gists/' + id, cond && etag ? { headers: { 'If-None-Match': etag } } : {});
       if (r.s === 304) return null;
-      if (r.s === 404) { gid = ''; etag = ''; localStorage.removeItem(GIST_KEY); return readGist(false); }
+      if (r.s === 404) { gid = ''; gChecked = false; etag = ''; localStorage.removeItem(GIST_KEY); return readGist(false); }
       etag = r.etag; const f = r.d.files && r.d.files[GFILE]; let c = f ? f.content : '';
-      if (f && f.truncated) { const rr = await F.call(window, f.raw_url, { cache: 'no-store' }); if (!rr.ok) { etag = ''; throw new Error('Gist raw ' + rr.status); } c = await rr.text(); }
+      if (f && f.truncated) { const rr = await gmFetch(f.raw_url, { cache: 'no-store' }); if (!rr.ok) { etag = ''; throw new Error('Gist raw ' + rr.status); } c = await rr.text(); }
       if (!f) return {};
       let o; try { o = JSON.parse(c); } catch (e) { etag = ''; throw new Error('云端收藏文件内容损坏，未覆盖'); }   // 读坏了不能当成空的，否则会用本机覆盖云端
       return (o && o.items) || {};
@@ -494,6 +557,7 @@
       for (const id in favs) local[id] = { nick: favs[id].nick || '', ts: favs[id].ts || 0 };
       for (const id in tomb) if (!local[id] || tomb[id] > local[id].ts) local[id] = { del: 1, ts: tomb[id] };
       const out = {}; let push = false, changed = false;
+      for (const id in remote) if (remote[id] && remote[id].del && Date.now() - remote[id].ts > 90 * 864e5) { delete remote[id]; push = true; }   // 云端的删除记录也只留 90 天（以前云端永远不清，本机每次打开都清掉又被同步回来）
       for (const id of new Set([...Object.keys(local), ...Object.keys(remote)])) {
         const L = local[id], R = remote[id];
         if (!R || (L && L.ts > R.ts)) { out[id] = L; push = true; continue; }
@@ -566,7 +630,7 @@
     // 实时同步：页面在前台时每 4 秒查一次云端（没变化时 GitHub 回 304，不占额度），切回页面/窗口时立刻查；后台标签页不查
     setTimeout(() => { pull(true); if (tok()) setTimeout(mirror, 4000); }, 1500);
     const nowPull = () => { if (document.visibilityState === 'visible' && Date.now() - lastPull > 1500) pull(); };
-    document.addEventListener('visibilitychange', nowPull); window.addEventListener('focus', nowPull); window.addEventListener('pageshow', nowPull);
+    document.addEventListener('visibilitychange', nowPull); PW.addEventListener('focus', nowPull); PW.addEventListener('pageshow', nowPull);
     let favT = 0;
     let tick = 0; setInterval(() => { if (document.visibilityState === 'visible' && (tok() || ++tick % 8 === 0)) pull(); }, 4000);   // 有令牌每 4 秒（304 不占额度）；没令牌查的是花火接口，放慢到 32 秒防风控
     return { toggle, pull };
@@ -757,31 +821,39 @@
   // 「近30天商单数」是滚动窗口：缓存太久就等于拿上个月的窗口当今天用，所以只信 3 天，过期自动重查
   const HH_ORD_TTL = 3 * 864e5;
   const hhOrd = (() => { try { const o = JSON.parse(localStorage.getItem(HH_ORD_KEY) || '{}'); for (const k in o) if (!o[k] || Date.now() - o[k][1] > HH_ORD_TTL) delete o[k]; return o; } catch (e) { return {}; } })();   // 启动时清掉过期的，免得越存越大
-  const saveHhOrd = () => { try { localStorage.setItem(HH_ORD_KEY, JSON.stringify(hhOrd)); } catch (e) {} try { hhCacheSync.dirty(); } catch (e) {} };
+  let hhOrdT = 0;   // 整张表有几百 KB：合并 1.5 秒内的多次改动只写一次 localStorage（以前每查一个、每收到一条实时结果都整表写一遍）
+  const writeHhOrd = now => { clearTimeout(hhOrdT); hhOrdT = 0; const go = () => { hhOrdT = 0; try { localStorage.setItem(HH_ORD_KEY, JSON.stringify(hhOrd)); } catch (e) {} }; if (now) go(); else hhOrdT = setTimeout(go, 1500); };
+  PW.addEventListener('pagehide', () => { if (hhOrdT) writeHhOrd(true); });
+  const saveHhOrd = () => { writeHhOrd(); try { hhCacheSync.dirty(); } catch (e) {} };
   const hhOrdOf = id => { const o = hhOrd[id]; return o && Date.now() - o[1] < HH_ORD_TTL ? o[0] : -1; };
   // 本地缓存页里的行带着当时查到的商单数：每次显示前按 hhOrd 校正，过期的改回「查询中」(-1)，随后自动排队重查
-  window.addEventListener('storage', e => { if (e.key !== HH_ORD_KEY || !e.newValue) return; try { const o = JSON.parse(e.newValue); let got = 0; for (const k in o) if (o[k] && (!hhOrd[k] || hhOrd[k][1] < o[k][1])) { hhOrd[k] = o[k]; got++; } if (got) schedule(); } catch (er) {} });   // 同设备其他标签页查到的结果
+  PW.addEventListener('storage', e => { if (e.key !== HH_ORD_KEY || !e.newValue) return; try { const o = JSON.parse(e.newValue); let got = 0; for (const k in o) if (o[k] && (!hhOrd[k] || hhOrd[k][1] < o[k][1])) { hhOrd[k] = o[k]; got++; } if (got) schedule(); } catch (er) {} });   // 同设备其他标签页查到的结果
   const hhSyncOrd = a => { const o = hhOrdOf(String(a.id)); if (a.orders !== o) { a.orders = o; a.income = a.low && o > 0 ? a.low[1] * o : 0; } };
   // ---------- 花火扫描数据跨设备同步（v3.20）：近 3 天的商单数 + 已扫列表页 + 总人数，存进收藏同步用的同一个私密 Gist（文件 xtc_hhcache.json，gzip 后 base64）----------
   // 同一个 UP / 同一页以更新的为准；拉：打开 4 秒后 + 前台每 5 分钟（没变化 GitHub 回 304）；推：有新数据 2 分钟后、最快 10 分钟一次（「修改 Gist」整个账号每小时只有 100 次），切走页面时立即
   const hhCacheSync = (() => {
     if (SITE !== 'hh') return { dirty() {}, now() {} };
     const FILE = 'xtc_hhcache.json', KEEP = 3 * 864e5, KEEP_PG = CACHE_DAYS * DAY;   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
-    const tok = () => localStorage.getItem('xtcols_gh') || '', gid = () => localStorage.getItem('xtcols_gist') || '';
+    const tok = ghTok, gid = () => localStorage.getItem('xtcols_gist') || '';
     let etag = '', busy = null, dirtyT = 0, lastPush = 0, isDirty = false, back = 0, stat = '', n401 = 0, dead = false, dropOld = false;
     // 扫描数据单独放一个 Gist（以前和收藏共用：每推一次 1MB 的扫描数据，所有设备 4 秒一轮的收藏轮询都要整份重新下载）
     const CDESC = '收入视角·扫描数据（请勿删除）', CKEY = 'xtcols_cachegist';
     let cgid = localStorage.getItem(CKEY) || '', cgidP = null;
-    const ensureC = () => cgid ? Promise.resolve(cgid) : (cgidP || (cgidP = (async () => {
-      for (let pg = 1; pg <= 10 && !cgid; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === CDESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g) cgid = g.id; if (d.length < 100) break; }
+    let cChecked = false;   // 每次打开页面重新列一遍、取最早建的那个（两台设备同时首次运行各建一个时自动归一）
+    const ensureC = () => cgid && cChecked ? Promise.resolve(cgid) : (cgidP || (cgidP = (async () => {
+      let found = null;
+      try { for (let pg = 1; pg <= 10; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === CDESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g && (!found || String(g.created_at) < found.c)) found = { id: g.id, c: String(g.created_at) }; if (d.length < 100) break; } }
+      catch (e) { if (cgid) return cgid; throw e; }
+      cChecked = true; if (found && found.id !== cgid) { cgid = found.id; etag = ''; }
       if (!cgid) { if (!gwTake()) throw new Error('本设备本小时 GitHub 写入次数已用完'); const r = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: CDESC, public: false, files: { [FILE]: { content: '{"v":1}' } } }) }); cgid = r.d.id; }
       try { localStorage.setItem(CKEY, cgid); } catch (e) {} return cgid;
     })().finally(() => { cgidP = null; })));
     const hm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
-    const setSt = t => { window.__xtcSyncTxt = t; };
+    const setSt = t => { PW.__xtcSyncTxt = t; };
     const gh = async (path, opt = {}) => {
-      const r = await F.call(window, 'https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + tok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
+      const r = await ghFetch(path, opt);
       if (r.status === 304) return { s: 304 };
+      if (r.status === 404 && /^\/gists\/\w/.test(path) && cgid && path.startsWith('/gists/' + cgid)) { cgid = ''; cChecked = false; etag = ''; try { localStorage.removeItem(CKEY); } catch (e) {} throw new Error('扫描数据 Gist 不存在，下次重新查找'); }   // 被删了：重新找/建（以前永久 404）
       if (!r.ok) { if (r.status === 401) { if (++n401 >= 3) { dead = true; throw new Error('GitHub 令牌失效，已停止同步'); } back = Date.now() + 60000; setTimeout(() => sync(false), 61000); throw new Error('GitHub 暂时拒绝（401），1 分钟后自动重试'); } if (r.status === 403 || r.status === 429) { const rs = +r.headers.get('x-ratelimit-reset'); back = rs ? rs * 1000 + 5000 : Date.now() + 600e3; setTimeout(() => sync(false), back - Date.now() + 1000); throw new Error('GitHub 写入额度用完，' + hm(back) + ' 恢复'); } if (r.status >= 500) { back = Date.now() + 120000; setTimeout(() => sync(false), 121000); } throw new Error('GitHub ' + r.status + '，稍后自动重试'); }
       n401 = 0; return { s: r.status, etag: r.headers.get('etag') || '', d: await r.json() };
     };
@@ -792,7 +864,7 @@
       for (const k in hhOrd) if (hhOrd[k] && now - hhOrd[k][1] < KEEP) ord[k] = hhOrd[k];
       for (const [k, l] of pageCache) { const ts = pageTs.get(k) || 0; if (now - ts < KEEP_PG) pages.push([k, l, ts]); }
       const keys = new Set(pages.map(p => p[0].slice(0, p[0].lastIndexOf('#'))));
-      return { v: 1, ord, pages, totals: [...totals].filter(([k]) => keys.has(k)) };
+      return { v: 1, ord, pages, totals: [...totals].filter(([k]) => keys.has(k)), clr: grpClr };
     };
     const read = async cond => {
       const r = await gh('/gists/' + await ensureC(), cond && etag ? { headers: { 'If-None-Match': etag } } : {});
@@ -800,7 +872,7 @@
       etag = r.etag; let f = r.d.files && r.d.files[FILE];
       if ((!f || f.size < 20) && gid()) { try { const o = await gh('/gists/' + gid()); const of = o.d && o.d.files && o.d.files[FILE]; if (of) { f = of; dropOld = true; etag = ''; } } catch (e) {} }   // 迁移：旧数据还在收藏 Gist 里
       if (!f) return { v: 1, ord: {}, pages: [], totals: [] };
-      let c = f.content; if (f.truncated) { const rr = await F.call(window, f.raw_url, { cache: 'no-store' }); if (!rr.ok) { etag = ''; throw new Error('Gist raw ' + rr.status); } c = await rr.text(); }
+      let c = f.content; if (f.truncated) { const rr = await gmFetch(f.raw_url, { cache: 'no-store' }); if (!rr.ok) { etag = ''; throw new Error('Gist raw ' + rr.status); } c = await rr.text(); }
       let o; try { o = JSON.parse(c); if (o.gz) o = JSON.parse(await gunzip(o.gz)); } catch (e) { etag = ''; throw new Error('云端扫描数据损坏，未合并'); }
       return o;
     };
@@ -808,14 +880,23 @@
     const merge = R => {
       const now = Date.now(); let push = false, gotO = 0, gotP = 0;
       const ro = R.ord || {};
+      // 重扫时间取两边较新的；比它早的页（两边都算）作废
+      const rc = R.clr && typeof R.clr === 'object' ? R.clr : {}; let clrCh = false;
+      for (const g in rc) { const t = +rc[g]; if (Number.isFinite(t) && now - t < 30 * 864e5 && !(grpClr[g] >= t)) { grpClr[g] = t; clrCh = true; } }
+      for (const g in grpClr) if (!(rc[g] >= grpClr[g])) push = true;
+      if (clrCh) saveGrpClr();
+      const grpOf = k => k.slice(0, k.lastIndexOf('#')), stale = (k, ts) => (grpClr[grpOf(k)] || 0) > ts;
+      let dropP = 0; for (const k of [...pageCache.keys()]) if (stale(k, pageTs.get(k) || 0)) { pageCache.delete(k); pageTs.delete(k); dropP++; }
+      if (dropP) { for (const g in grpClr) if (!pageCache.has(g + '#1')) totals.delete(g); pcVer++; }
+      const p1Ts = new Map(); for (const [k] of pageCache) if (k.endsWith('#1')) p1Ts.set(grpOf(k), pageTs.get(k) || 0);   // 合并前本机各组第 1 页的抓取时间
       for (const k in ro) { const v = ro[k]; if (!v || now - v[1] >= KEEP) continue; if (!hhOrd[k] || hhOrd[k][1] < v[1]) { hhOrd[k] = v; gotO++; } }
       for (const k in hhOrd) if (hhOrd[k] && now - hhOrd[k][1] < KEEP && (!ro[k] || ro[k][1] < hhOrd[k][1])) { push = true; break; }
-      const rp = new Map(); for (const [k, l, ts] of R.pages || []) if (now - ts < KEEP_PG) rp.set(k, [l, ts]);
+      const rp = new Map(); for (const [k, l, ts] of R.pages || []) if (now - ts < KEEP_PG && !stale(k, ts)) rp.set(k, [l, ts]);
       for (const [k, [l, ts]] of rp) if (!pageCache.has(k) || (pageTs.get(k) || 0) < ts) { pageCache.set(k, l); pageTs.set(k, ts); gotP++; } if (gotP) pcVer++;
       if (!push) for (const [k] of pageCache) { const lt = pageTs.get(k) || 0; if (now - lt < KEEP_PG && (!rp.has(k) || rp.get(k)[1] < lt)) { push = true; break; } }
-      for (const [k, v] of R.totals || []) if (!totals.has(k)) totals.set(k, v);
-      if (gotO) { try { localStorage.setItem(HH_ORD_KEY, JSON.stringify(hhOrd)); } catch (e) {} }   // 直接写，不走 saveHhOrd（免得刚拉下来又标记待上传）
-      if (gotP) savePageCache();
+      for (const [k, v] of R.totals || []) { const rt = rp.has(k + '#1') ? rp.get(k + '#1')[1] : 0; if (!totals.has(k) || rt > (p1Ts.get(k) || 0)) totals.set(k, v); }   // 总人数跟着第 1 页走：云端第 1 页更新就用云端的
+      if (gotO) writeHhOrd();   // 直接写，不走 saveHhOrd（免得刚拉下来又标记待上传）
+      if (gotP || dropP) savePageCache();
       if (gotO || gotP) { stat = `已从云端同步 ${gotO} 个商单数、${gotP} 页列表`; console.log('[收入视角] ' + stat); schedule(); }
       return { push, got: gotO + gotP };
     };
@@ -840,7 +921,7 @@
     setTimeout(() => sync(false), 4000);
     setInterval(() => { if (document.visibilityState === 'visible') sync(true); }, 5 * 60e3);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (isDirty && Date.now() - lastPush > 3 * 60e3) sync(false, true); } else sync(true); });   // 切走页面也至少间隔 3 分钟，手机频繁切 App 不会耗光写入额度
-    window.__xtcHhSync = { now: () => sync(false, true), stat: () => ({ stat, isDirty, lastPush, etag: !!etag }) };   // 调试用
+    PW.__xtcHhSync = { now: () => sync(false, true), stat: () => ({ stat, isDirty, lastPush, etag: !!etag }) };   // 调试用
     return { dirty, now: () => sync(false, true) };
   })();
   const HH_COOP = {};   // 合作形式编号 → 名称（从花火返回的报价里学到）
@@ -884,7 +965,7 @@
     };
   }
   // 后台按顺序补查近30天商单数（每 0.8 秒 1 个），查到就更新这一行并重排
-  const hhQueue = [], hhQueued = new Set(), hhFail = {}; let hhBusy = false, hhRenderT = null, hhStop = '', hhFailRun = 0, hhTotal = 0;   // hhTotal：这一轮补查一共多少位（算进度用）   // hhFail：查失败的 id → 下次可重试的时间
+  const hhQueue = [], hhQueued = new Set(), hhFail = {}; let hhBusy = false, hhRenderT = null, hhRenderDue = false, hhStop = '', hhFailRun = 0, hhTotal = 0;   // hhTotal：这一轮补查一共多少位（算进度用）   // hhFail：查失败的 id → 下次可重试的时间
   function hhEnqueue(rows) { const now = Date.now(); if (!hhQueue.length) hhTotal = 0; const n0 = hhQueue.length; for (const a of rows) if (a.orders < 0 && !hhQueued.has(a.id) && !(hhFail[a.id] > now)) { hhQueued.add(a.id); hhQueue.push(a.id); } hhTotal += hhQueue.length - n0; hhPump(); }
   function hhApply(id, n) {
     for (const list of pageCache.values()) for (const a of list) if (String(a.id) === id) { a.orders = n; a.income = a.low && n > 0 ? a.low[1] * n : 0; }
@@ -898,10 +979,10 @@
     const DESC = '收入视角·补查进度（请勿删除）', KEY = 'xtcols_jobgist', FRESH = 300e3, BEAT = 120e3;   // GitHub「修改 Gist」整个账号每小时只有 100 次：心跳 2 分钟一次（≤30 次/小时），判定离线 5 分钟   // 每台设备写自己的 job_<设备编号>.json，不互相覆盖
     const dev = (() => { let d = localStorage.getItem('xtcols_devid'); if (!d) { d = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('xtcols_devid', d); } catch (e) {} } return d; })();
     const label = MOB ? '手机' : '电脑';
-    const tok = () => localStorage.getItem('xtcols_gh') || '';
+    const tok = ghTok;
     const FILE = 'job_' + dev + '.json';
     let wBack = 0;   // 写入额度用完时暂停到这个时间
-    let gid = localStorage.getItem(KEY) || '', gidP = null, etag = '', remote = null, lastBeat = 0, delta = {}, busy = false, beating = false;
+    let gid = localStorage.getItem(KEY) || '', gidP = null, etag = '', remote = null, lastBeat = 0, delta = {}, busy = false, beating = false, beatT = 0;
 
     // ---- 实时通道（v3.32）：经这台电脑上的中转（tools/xingtu/rt_relay.js）。电脑直连 127.0.0.1:17893，手机走 relay.json 里的 HTTPS 隧道；长轮询，延迟≈1 秒 ----
     // 只显示真实数字：实时通道连不上时退回 Gist 心跳，并标注「x 分钟前的进度」，不推算
@@ -914,12 +995,12 @@
       if (!st || !st.dev) return;
       st = Object.assign({}, st, { dev: String(st.dev).slice(0, 40), label: String(st.label || '').slice(0, 10), done: +st.done || 0, tot: +st.tot || 0, ts: +st.ts || 0, stop: String(st.stop || '').slice(0, 80), idle: !!st.idle });   // 别的设备推来的数据一律清洗（数字转数字），再显示
       rtStates[st.dev] = { st, ageAt: Math.max(0, (now || Date.now()) - st.ts), at: Date.now() };
-      if (st.dev !== dev && ord) { let got = 0; for (const k in ord) { const v = ord[k]; if (v && (!hhOrd[k] || hhOrd[k][1] < v[1])) { hhOrd[k] = v; got++; } }
-        if (got) { try { localStorage.setItem(HH_ORD_KEY, JSON.stringify(hhOrd)); } catch (e) {} clearTimeout(rtRenderT); rtRenderT = setTimeout(schedule, 800); } }   // 别的设备刚查到的商单数立刻并进来
+      if (st.dev !== dev && ord && typeof ord === 'object') { let got = 0; const now2 = Date.now(); for (const k in ord) { const v = ord[k]; if (!/^\d{1,20}$/.test(k) || !Array.isArray(v) || !Number.isFinite(+v[0]) || +v[0] < 0 || !Number.isFinite(+v[1]) || now2 - v[1] > HH_ORD_TTL || v[1] > now2 + 600e3) continue; if (!hhOrd[k] || hhOrd[k][1] < +v[1]) { hhOrd[k] = [+v[0], +v[1]]; got++; } }   // 和 Gist 那条路一样：过期的、格式不对的不收
+        if (got) { writeHhOrd(); clearTimeout(rtRenderT); rtRenderT = setTimeout(schedule, 800); } }   // 别的设备刚查到的商单数立刻并进来
     };
     const rtPickBase = async () => {
       if (!relay) return '';
-      if (!MOB) { try { const r = await F.call(window, 'http://127.0.0.1:17893/rt/ping', { signal: AbortSignal.timeout(2000) }); if (r.ok) return 'http://127.0.0.1:17893'; } catch (e) {} }
+      if (!MOB) { try { const r = await gmFetch('http://127.0.0.1:17893/rt/ping', { timeout: 2000 }); if (r.ok) return 'http://127.0.0.1:17893'; } catch (e) {} }
       return relay.url || '';
     };
     const rtLoop = async () => {
@@ -928,7 +1009,7 @@
         if (!rtBase) rtBase = await rtPickBase();
         if (!rtBase) { await zz(10000); continue; }
         try {
-          const r = await F.call(window, `${rtBase}/rt/wait?since=${rtSeq}`, { cache: 'no-store', headers: { 'x-k': relay.key }, signal: AbortSignal.timeout(35000) });   // 密钥放请求头，不进网址和代理日志
+          const r = await gmFetch(`${rtBase}/rt/wait?since=${rtSeq}`, { cache: 'no-store', headers: { 'x-k': relay.key }, timeout: 35000 });   // 密钥放请求头，不进网址和代理日志
           if (!r.ok) throw new Error('relay ' + r.status);
           const j = await r.json();
           if (j.seq < rtSeq) { rtSeq = 0; continue; }   // 中转重启过：序号归零，重新取全部状态
@@ -941,17 +1022,23 @@
     };
     const rtPush = extra => {
       if (!relay || !rtBase) return; const tot = Math.max(hhTotal, hhQueue.length);
-      F.call(window, `${rtBase}/rt/push`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-k': relay.key }, body: JSON.stringify(Object.assign({ dev, label, done: tot - hhQueue.length, tot, idle: !hhQueue.length, stop: hhStop || '' }, extra || {})) }).catch(() => {});
+      gmFetch(`${rtBase}/rt/push`, { method: 'POST', timeout: 15000, headers: { 'content-type': 'application/json', 'x-k': relay.key }, body: JSON.stringify(Object.assign({ dev, label, done: tot - hhQueue.length, tot, idle: !hhQueue.length, stop: hhStop || '' }, extra || {})) }).catch(() => {});
     };
     setTimeout(rtLoop, 2000);
     setInterval(() => { if (hhBusy) rtPush(); }, 10e3);   // 查得慢时也每 10 秒报一次，免得被当成离线
     const gh = async (path, opt = {}) => {
-      const r = await F.call(window, 'https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + tok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
-      if (r.status === 304) return { s: 304 }; if (!r.ok) { if (r.status === 403 || r.status === 429) { const rs = +r.headers.get('x-ratelimit-reset'); wBack = rs ? rs * 1000 + 5000 : Date.now() + 600e3; } throw new Error('GitHub ' + r.status); }
+      const r = await ghFetch(path, opt);
+      if (r.status === 304) return { s: 304 };
+      if (r.status === 404 && /^\/gists\/\w/.test(path)) { gid = ''; etag = ''; gidChecked = false; try { localStorage.removeItem(KEY); } catch (e) {} throw new Error('进度 Gist 不存在，下次重新查找'); }   // 被删了：清掉缓存的编号，下次重新找/建（以前一直往不存在的 Gist 写，白占额度）
+      if (!r.ok) { if (r.status === 403 || r.status === 429) { const rs = +r.headers.get('x-ratelimit-reset'); wBack = rs ? rs * 1000 + 5000 : Date.now() + 600e3; } throw new Error('GitHub ' + r.status); }
       return { s: r.status, etag: r.headers.get('etag') || '', d: await r.json() };
     };
-    const ensure = () => gid ? Promise.resolve(gid) : (gidP || (gidP = (async () => {
-      for (let pg = 1; pg <= 10 && !gid; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === DESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g) gid = g.id; if (d.length < 100) break; }
+    let gidChecked = false;   // 每次打开页面重新列一遍 Gist、取最早建的那个：两台设备同时首次运行各建了一个时，也会自动归到同一个
+    const ensure = () => gid && gidChecked ? Promise.resolve(gid) : (gidP || (gidP = (async () => {
+      let found = '';
+      try { for (let pg = 1; pg <= 10; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === DESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g && (!found || String(g.created_at) < found.c)) found = { id: g.id, c: String(g.created_at) }; if (d.length < 100) break; } }
+      catch (e) { if (gid) return gid; throw e; }   // 列表读不到时先用记住的那个
+      gidChecked = true; if (found && found.id !== gid) { gid = found.id; etag = ''; }
       if (!gid) { if (!gwTake()) throw new Error('写入预算已用完'); const r = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: DESC, public: false, files: { [FILE]: { content: '{}' } } }) }); gid = r.d.id; }
       try { localStorage.setItem(KEY, gid); } catch (e) {} return gid;
     })().finally(() => { gidP = null; })));
@@ -968,7 +1055,7 @@
             for (const k in (j.ord || {})) { const v = j.ord[k]; if (v && Date.now() - v[1] < HH_ORD_TTL && (!hhOrd[k] || hhOrd[k][1] < v[1])) { hhOrd[k] = v; got++; } }   // 收下别的设备刚查到的商单数
             if (!j.idle && Date.now() - j.ts < FRESH && (!best || j.dev < best.dev)) best = j;   // 多台在查时取编号最小的那台
           }
-          if (got) { try { localStorage.setItem(HH_ORD_KEY, JSON.stringify(hhOrd)); } catch (e) {} schedule(); }
+          if (got) { writeHhOrd(); schedule(); }
           remote = best;
           const rf = (r.d.files || {})['relay.json']; if (rf) { try { const rc = JSON.parse(rf.content || '{}'); if (rc.url && rc.key && (!relay || relay.url !== rc.url || relay.key !== rc.key)) { relay = rc; rtBase = ''; rtSeq = 0; } } catch (e) {} }   // 中转隧道地址（中转重启后会变）
         }
@@ -986,7 +1073,9 @@
     const record = (id, v) => { delta[id] = v; rtPush({ ord: { [id]: v } }); };
     const beat = async force => {
       if (force) rtPush();
-      if (!tok() || beating || Date.now() < wBack || (!force && Date.now() - lastBeat < BEAT)) return; if (!gwTake()) return; beating = true; lastBeat = Date.now();
+      const gap = Date.now() - lastBeat, every = rtOk ? 600e3 : BEAT;   // 实时通道通着时，Gist 心跳只当兜底：10 分钟一次
+      if (!tok() || beating || Date.now() < wBack || gap < (force ? 60e3 : every)) { if (force && !beatT && tok()) beatT = setTimeout(() => { beatT = 0; beat(true); }, Math.max(1000, 60e3 - gap)); return; }   // 强制写也至少隔 60 秒，挤掉的那次稍后补上
+      if (!gwTake(GW_RESERVE)) return; beating = true; lastBeat = Date.now();   // 留出 GW_RESERVE 次给收藏同步
       try {
         const id = await ensure(); const tot = Math.max(hhTotal, hhQueue.length), idle = !hhQueue.length;
         const ks = Object.keys(delta); if (ks.length > 3000) for (const k of ks.slice(0, ks.length - 3000)) delete delta[k];
@@ -1002,19 +1091,19 @@
   // ---------- 新版本提示（v3.27）：每 6 小时看一眼 gist 上的最新版本号，本机落后就在顶栏/卡片上提示一键更新 ----------
   const UPD_URL = 'https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js';   // v3.35 起更新源在 GitHub 仓库：同步用的 Gist 令牌改不了仓库，令牌泄露也没法篡改脚本
   const verGt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
-  window.__xtcNewVer = '';
+  PW.__xtcNewVer = '';
   (async () => {
     try {
       let c = null; try { c = JSON.parse(localStorage.getItem('xtcols_latest') || 'null'); } catch (e) {}
-      if (!c || Date.now() - c.ts > 6 * 3600e3) { const t = await (await F.call(window, UPD_URL + '?t=' + Math.floor(Date.now() / 6e5), { cache: 'no-store' })).text(); const m = t.match(/@version\s+([\d.]+)/); if (m) { c = { v: m[1], ts: Date.now() }; localStorage.setItem('xtcols_latest', JSON.stringify(c)); } }
-      if (c && verGt(c.v, XTC_VER)) window.__xtcNewVer = c.v;
+      if (!c || Date.now() - c.ts > 6 * 3600e3) { const t = await (await F.call(PW, UPD_URL + '?t=' + Math.floor(Date.now() / 6e5), { cache: 'no-store' })).text(); const m = t.match(/@version\s+([\d.]+)/); if (m) { c = { v: m[1], ts: Date.now() }; localStorage.setItem('xtcols_latest', JSON.stringify(c)); } }
+      if (c && verGt(c.v, XTC_VER)) PW.__xtcNewVer = c.v;
     } catch (e) {}
   })();
   document.addEventListener('click', e => { if (e.target && e.target.closest && e.target.closest('.xtc-upd')) { e.preventDefault(); e.stopPropagation(); localStorage.removeItem('xtcols_latest'); location.href = UPD_URL; } }, true);
   async function hhPump() {
     if (hhBusy || hhStop || !hhQueue.length) return;
-    // 同一台设备开了多个标签页：只让一个标签页补查（navigator.locks），其他标签页通过 storage 事件拿到结果
-    if (navigator.locks && !hhPump.inLock) { hhBusy = true; navigator.locks.request('xtc-hh-pump', { ifAvailable: true }, async lock => { hhBusy = false; if (!lock) { setTimeout(hhPump, 20000); return; } hhPump.inLock = true; try { await hhPump(); } finally { hhPump.inLock = false; } }); return; }
+    // 同一台设备开了多个标签页：只让一个标签页补查（navigator.locks），其他标签页通过 storage 事件拿到结果；没抢到锁的只留一个 20 秒重试定时器（以前每调用一次就多一条，越积越多）
+    if (navigator.locks && !hhPump.inLock) { hhBusy = true; navigator.locks.request('xtc-hh-pump', { ifAvailable: true }, async lock => { hhBusy = false; if (!lock) { clearTimeout(hhPump.retryT); hhPump.retryT = setTimeout(hhPump, 20000); return; } hhPump.inLock = true; try { await hhPump(); } finally { hhPump.inLock = false; } }); return; }
     hhBusy = true; let worked = false, skipN = 0;   // 队列空就直接返回：以前每次重画都会走到 finally 强制写一次 Gist，把写入额度耗光
     try {
       while (hhQueue.length && !hhStop) {
@@ -1031,7 +1120,9 @@
             if (++hhFailRun >= 5) { hhFailRun = 0; hhStop = '近30天商单数连续查询失败（可能登录已过期或网络断开），5 分钟后自动重试'; setTimeout(() => { hhStop = ''; for (const k in hhFail) delete hhFail[k]; schedule(); }, 5 * 6e4); }
           }
         }
-        putHhLoading(); clearTimeout(hhRenderT); hhRenderT = setTimeout(() => { savePageCache(); schedule(); }, 1200);
+        putHhLoading();
+        // 整表重画按节流来：显示的行少时 1.5 秒一次；滚到几百行后 6 秒一次（每次都要重建所有已显示的行，手机上会卡、滚动会跳）；页面在后台时不重画
+        if (!hhRenderT) hhRenderT = setTimeout(() => { hhRenderT = null; savePageCache(); if (document.visibilityState === 'visible') schedule(); else hhRenderDue = true; }, renderLimit > PAGE_ROWS ? 6000 : 1500);
         await new Promise(r => setTimeout(r, 800 + Math.random() * 400));
       }
     } finally { hhBusy = false; putHhLoading(); if (worked && !hhQueue.length) hhJob.beat(true); }   // 只在「刚才确实在查、现在查完了」时通知其他设备
@@ -1073,12 +1164,13 @@
   // 往下翻：用最后一条的 aid 当游标取下一页（接口会把游标那条也带回来，按 aid 去重）
   async function hhHomeMore(mid) {
     const d = homeCache[mid]; if (!d || d instanceof Promise || !d.more || d.busy || !d.vids.length) return 0;
+    if (Date.now() < (d.coolUntil || 0)) throw new Error('刚失败过，稍后再试');   // 失败后冷却 30 秒：B站风控时不再每次滚动都撞一次
     d.busy = true;
     try {
       const m = await homeJ(homeListUrl(mid, d.vids[d.vids.length - 1].aid)), had = new Set(d.vids.map(v => v.aid));
       const add = ((m && m.media_list) || []).map(homeVid).filter(v => !had.has(v.aid));
       d.vids.push(...add); d.more = !!(m && m.has_more) && add.length > 0; return add.length;
-    } finally { d.busy = false; }
+    } catch (e) { d.coolUntil = Date.now() + 30e3; throw e; } finally { d.busy = false; }
   }
   function homeHtml(d) {
     const c = d.c || {}, cd = c.card || {}, sp = c.space || {}, https = u => String(u || '').replace(/^http:/, 'https:');
@@ -1156,6 +1248,7 @@
   async function loadVids0(id, k) {
     const hit = await idb.get('vid:' + k);
     if (hit && Date.now() - hit.ts < CACHE_DAYS * DAY) return (vidCache[k] = hit.d);
+    if (SITE !== 'hh' && localStorage.getItem(qKey('viewcap'))) throw new Error('今天查看达人资料的次数已用完，明天恢复');   // 额度用完还继续请求有风控风险
     if (SITE === 'hh') { vidCache[k] = await hhLoadVids(id); idb.set('vid:' + k, { ts: Date.now(), d: vidCache[k] }); return vidCache[k]; }
     const j = await getJson(`/gw/api/author/get_author_show_items_v2?o_author_id=${id}&platform_source=1&platform_channel=1&limit=15&only_assign=${VP.assign}&flow_type=${VP.noAd ? 1 : 0}`);
     addView(id);
@@ -1321,7 +1414,7 @@
     if (state === 'home') {   // 个人主页：点卡片去 B 站看（不悬停播放）；网格里往下滑自动加载更多投稿
       const hg = popEl.querySelector('.xtc-home .hg'), mid = popId;
       if (hg) {
-        hg.onclick = e => { const c = e.target.closest('.xtc-hv'); if (c && MOB && !(c.classList.contains('on') && vpOpen())) { hg.querySelectorAll('.xtc-hv.on').forEach(x => x.classList.remove('on')); c.classList.add('on'); vpShow(list.vids[+c.dataset.i], c); return; } if (c) window.open(`https://www.bilibili.com/video/${list.vids[+c.dataset.i].item_id}`, '_blank'); };
+        hg.onclick = e => { const c = e.target.closest('.xtc-hv'); if (c && MOB && !(c.classList.contains('on') && vpOpen())) { hg.querySelectorAll('.xtc-hv.on').forEach(x => x.classList.remove('on')); c.classList.add('on'); vpShow(list.vids[+c.dataset.i], c); return; } if (c) PW.open(`https://www.bilibili.com/video/${list.vids[+c.dataset.i].item_id}`, '_blank'); };
         let hovT = null, curC = null;   // 悬停久一点（0.7 秒）再出视频小窗，滚动/划过时不乱弹
         hg.onmouseover = e => {
           if (MOB) return;
@@ -1364,7 +1457,7 @@
         const sug = suggestTag(v.item_title || v.title);
         const ttl = (v.item_title || v.title || '').slice(0, 80);
         const hhHead = SITE === 'hh' ? `<div class="hc">${v.cover ? `<div class="cv" style="background-image:url('${esc(v.cover)}')"></div>` : ''}<div class="ci"><div class="ct" title="${esc(v.item_title || '')}">${esc(v.item_title || '（无标题）')}</div><div class="cp">播放量：<b>${SW(vn(v.play))}</b></div><div class="cf">${hhTagHtml(hhTagCache[v.item_id])}</div></div></div>` : '';
-        tip.innerHTML = hhHead + (SITE === 'hh' ? '<div class="t" style="display:none">' : '<div class="t">') + `${ttl ? esc(ttl).replace(/#([^#\s@，,。！!？?]+)/g, (m, w) => `<span class="ht" data-w="${w}">#${w}</span>`) : '（这条视频没有文字标题）'}</div>
+        tip.innerHTML = hhHead + (SITE === 'hh' ? '<div class="t" style="display:none">' : '<div class="t">') + `${ttl ? String(ttl).split(/(#[^#\s@，,。！!？?]+)/).map((x, i) => i % 2 ? `<span class="ht" data-w="${esc(x.slice(1))}">${esc(x)}</span>` : esc(x)).join('') : '（这条视频没有文字标题）'}</div>
           <div class="tgrow"><input placeholder="${esc(sug || '输入标签')}" maxlength="30" value="${esc(vtags[v.item_id] || '')}"><button>保存</button></div>
           <div class="xtc-sub ok">${sug ? '不填直接保存＝用灰色识别词 · ' : ''}回车保存 · 清空已有标签再保存＝删除</div>`;
         if (SITE === 'hh' && !Array.isArray(hhTagCache[v.item_id])) { const bi = b.dataset.i; hhTags(v.item_id).then(t => { const cf = tip.dataset.i === bi && tip.querySelector('.cf'); if (cf) cf.innerHTML = hhTagHtml(t); }); }
@@ -1391,7 +1484,7 @@
         tip.style.top = (downOk ? (sv.bottom - r.top) / k + 2 : Math.max((4 - r.top) / k, (sv.top - r.top) / k - tip.offsetHeight - 2)) + 'px';   // 统一位置：图表下方（放不下放图表上方），左右对准柱子
       };
       b.onmouseleave = () => { clearTimeout(barSwT); if (keepOpen()) return; vpHideSoon(); };
-      b.onclick = () => { if (MOB && (Date.now() - (b._selT || 0) < 700 || !b.classList.contains('on') || !vpOpen())) { if (!b.classList.contains('on') || !vpOpen()) b.onmouseenter2(); return; } window.open(SITE === 'hh' ? `https://www.bilibili.com/video/${v.item_id}` : `https://www.douyin.com/video/${v.item_id}`, '_blank'); };
+      b.onclick = () => { if (MOB && (Date.now() - (b._selT || 0) < 700 || !b.classList.contains('on') || !vpOpen())) { if (!b.classList.contains('on') || !vpOpen()) b.onmouseenter2(); return; } PW.open(SITE === 'hh' ? `https://www.bilibili.com/video/${v.item_id}` : `https://www.douyin.com/video/${v.item_id}`, '_blank'); };
     });
     popPlace();
     if (pendSw && state !== 'loading') { const x = pendSw; pendSw = null; animSw(x.prev, x.dir); }
@@ -2025,7 +2118,7 @@
   .xtc-tag.mine{background:#e8f0ff;color:#3370ff}
   #xtc-toast{position:fixed;right:20px;bottom:20px;background:#1f2329;color:#fff;padding:8px 14px;border-radius:6px;z-index:99999}
   `;
-  function dsyncHtml() { const nv = window.__xtcNewVer; let rt = false; try { rt = hhJob.rt(); } catch (e) {} return (nv ? `<a class="xtc-upd">有新版 v${nv}，点此更新</a>　` : '') + 'v' + XTC_VER + (window.__xtcSyncTxt ? ' · ' + String(window.__xtcSyncTxt).replace(/[<>&]/g, '') : '') + (rt ? ' · 实时 ✓' : ''); }   // 电脑卡片右上角：版本 + 云同步 + 实时通道状态
+  function dsyncHtml() { const nv = PW.__xtcNewVer; let rt = false; try { rt = hhJob.rt(); } catch (e) {} return (nv ? `<a class="xtc-upd">有新版 v${nv}，点此更新</a>　` : '') + 'v' + XTC_VER + (PW.__xtcSyncTxt ? ' · ' + String(PW.__xtcSyncTxt).replace(/[<>&]/g, '') : '') + (rt ? ' · 实时 ✓' : ''); }   // 电脑卡片右上角：版本 + 云同步 + 实时通道状态
   function toast(t) { const e = document.createElement('div'); e.id = 'xtc-toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3000); }
 
   const COLS = [
@@ -2044,7 +2137,8 @@
     return mine || '<span class="xtc-sub">—</span>';
   }
 
-  // ---------- 矩阵号合并：名字开头 ≥3 个字相同，且同 MCN / 同头像 / 同最低报价 → 一组；同头像的也归一组 ----------
+  // ---------- 矩阵号合并：名字开头 ≥3 个字相同且同 MCN / 同头像，或开头 ≥4 个字相同且同最低报价 → 一组；同头像的也归一组 ----------
+  // （v3.36：以前开头 3 个字 + 同价就合并，报价多是 2000/5000/1 万这类整数，「一只小鱼」「一只小熊」都报 1 万就被并成一组）
   const mxMcn = a => { const m = a.id in mcnCache ? mcnCache[a.id] : a.mcn; return m && !/花火计划个人UP主|无\/独立/.test(m) ? m : ''; };
   const mxNick = a => String(a.nick || '').replace(/\s+/g, '');
   function lcp(ns) { let p = ns[0] || ''; for (const n of ns) while (p && !n.startsWith(p)) p = p.slice(0, -1); return p; }
@@ -2057,7 +2151,7 @@
     });
     for (const ids of byPre.values()) for (let x = 0; x < ids.length; x++) for (let y = x + 1; y < ids.length; y++) {
       const A = rows[ids[x]], B = rows[ids[y]];
-      if ((mxMcn(A) && mxMcn(A) === mxMcn(B)) || (A.avatar && A.avatar === B.avatar) || (A.low && B.low && A.low[1] === B.low[1])) u(ids[x], ids[y]);
+      if ((mxMcn(A) && mxMcn(A) === mxMcn(B)) || (A.avatar && A.avatar === B.avatar) || (A.low && B.low && A.low[1] === B.low[1] && mxNick(A).slice(0, 4) === mxNick(B).slice(0, 4))) u(ids[x], ids[y]);
     }
     for (const ids of byAva.values()) for (let x = 1; x < ids.length; x++) u(ids[0], ids[x]);
     const g = new Map(); rows.forEach((a, i) => { const r = f(i); (g.get(r) || g.set(r, []).get(r)).push(a); });
@@ -2068,7 +2162,7 @@
       const lows = ms.filter(m => m.low), low = lows.length ? lows.reduce((x, y) => (y.low[1] < x.low[1] ? y : x)).low : null;
       const gid = 'mx_' + ms.map(m => m.id).sort().join('_').slice(0, 60);
       out.push({ isMx: true, id: gid, members: ms, nick: pre.length >= 2 ? pre : mxNick(ms[0]).slice(0, 4) + '…', avatar: ms[0].avatar, mcn: mxMcn(ms[0]),
-        follower: sum('follower'), income: sum('income'), orders: ms.some(m => m.orders < 0) && !ms.some(m => m.orders > 0) ? -1 : sum('orders'), posts30: sum('posts30'), totalOrders: sum('totalOrders'),
+        follower: sum('follower'), income: sum('income'), orders: ms.some(m => m.orders < 0) && !ms.some(m => m.orders >= 0) ? -1 : sum('orders'), pending: ms.filter(m => m.orders < 0).length, posts30: sum('posts30'), totalOrders: sum('totalOrders'),
         low, cpm: 0, tags: ms[0].tags, city: ms[0].city });
     });
     return out;
@@ -2083,8 +2177,8 @@
         <div class="xtc-sub">合计 ${W(g.follower)} 粉${g.tags ? ' · ' + esc(g.tags) : ''}${g.city ? ' · ' + esc(g.city) : ''}</div></div></div></td>
       <td>${g.mcn ? esc(g.mcn) : '<span class="xtc-sub">—</span>'}</td><td><span class="xtc-sub">—</span></td>
       <td>${g.low ? `<span class="xtc-low">${g.low[0]} ${Y(g.low[1])}</span>` : '-'}<div class="xtc-sub">${lows.length > 1 ? `各号 ${Y(lows[0])}~${Y(lows[lows.length - 1])}` : '各号同价'}</div></td>
-      <td>${g.orders < 0 ? '<span class="xtc-sub">查询中…</span>' : `<b>${g.orders}</b> 单`} / ${g.posts30} 条<div class="xtc-sub">${g.totalOrders ? '历史商单合计 ' + g.totalOrders + ' 个' : ''}</div></td>
-      <td class="xtc-inc">${Y(g.income)}<div class="xtc-sub">${ms.length} 个号合计</div></td><td><span class="xtc-sub">—</span></td></tr>`
+      <td>${g.orders < 0 ? '<span class="xtc-sub">查询中…</span>' : `${g.pending ? '已知 ' : ''}<b>${g.orders}</b> 单`} / ${g.posts30} 条<div class="xtc-sub">${g.orders >= 0 && g.pending ? `另 ${g.pending} 个号查询中` : g.totalOrders ? '历史商单合计 ' + g.totalOrders + ' 个' : ''}</div></td>
+      <td class="xtc-inc">${g.orders < 0 ? '<span class="xtc-sub">查询中…</span>' : Y(g.income)}<div class="xtc-sub">${g.orders >= 0 && g.pending ? `${ms.length - g.pending} 个号已知，${g.pending} 个查询中未计入` : ms.length + ' 个号合计'}</div></td><td><span class="xtc-sub">—</span></td></tr>`
       + ms.map(m => rowHtml(m).replace('<tr ', `<tr data-mem="${g.id}"${open ? '' : ' style="display:none"'} `)).join('');
   }
   function rowHtml(a) {
@@ -2136,7 +2230,7 @@
     if (!mobShell) {
       mobShell = document.createElement('div'); mobShell.id = 'xtc-m';
       mobShell.innerHTML = `<div class="mtop"><div><b>${PN} · 收入视角</b><div id="xtc-mver"></div></div><span class="mbtns">${SITE === 'hh' ? '<button class="mul">UP主清单</button>' : ''}<button class="mf">筛选条件</button></span></div><div class="mbody"></div>`;
-      document.body.appendChild(mobShell); setTimeout(() => window.__xtcFixZoom && window.__xtcFixZoom(), 300);
+      document.body.appendChild(mobShell); setTimeout(() => PW.__xtcFixZoom && PW.__xtcFixZoom(), 300);
       const fab = document.createElement('button'); fab.id = 'xtc-mfab'; fab.textContent = '看结果'; document.body.appendChild(fab);
       mobShell.querySelector('.mf').onclick = () => { mobShowNative = true; mobSync(); };
       const ul = mobShell.querySelector('.mul'); if (ul) ul.onclick = () => { mobShowNative = true; mobSync(); location.hash = '#/uplist/index'; };
@@ -2222,7 +2316,7 @@
       }));
     });
   }
-  if (MOB && SITE === 'hh') { let ulT = 0; const kick = () => { clearTimeout(ulT); ulT = setTimeout(mobUplist, 120); }; window.addEventListener('hashchange', () => { mobUplist(); kick(); mobSync(); setTimeout(mobSync, 800); }); const startUl = () => { new MutationObserver(kick).observe(document.body, { childList: true, subtree: true }); kick(); }; if (document.body) startUl(); else document.addEventListener('DOMContentLoaded', startUl); }
+  if (MOB && SITE === 'hh') { let ulT = 0; const kick = () => { clearTimeout(ulT); ulT = setTimeout(mobUplist, 120); }; PW.addEventListener('hashchange', () => { mobUplist(); kick(); mobSync(); setTimeout(mobSync, 800); }); const startUl = () => { new MutationObserver(kick).observe(document.body, { childList: true, subtree: true }); kick(); }; if (document.body) startUl(); else document.addEventListener('DOMContentLoaded', startUl); }
   function mobSync() {
     if (!mobShell) return;
     const show = enabled && !mobShowNative && !!document.querySelector(LIST_SEL);   // 切到没有列表的页面（UP主清单、详情页等）时收起外壳
@@ -2358,7 +2452,7 @@
   }
   function exportCsv() {
     const head = ['达人', SITE === 'hh' ? 'UID' : '星图ID', '粉丝', 'MCN', '达人标签', '客户/推广产品（手动标签）', '30天涨粉', '播放中位数', '植入价', '定制价', '最低价类型', '最低价', `近30天${PN}单数`, '近30天投稿数', '月收入估算', 'CPM'];
-    const lines = [head].concat(flatRows(shownRows.length ? shownRows : authors).map(a => [a.nick, a.id, a.follower, (mcnCache[a.id] ?? a.mcn ?? ''), bigLabels[String(a.id)] || '', tagsOfAuthor(a.id).join('、'), a.fansInc30, a.vvMid, a.zhi, a.ding, a.low ? a.low[0] : '', a.low ? a.low[1] : '', a.orders < 0 ? '查询中' : a.orders, a.posts30 + (a.postsCapped ? '+' : ''), a.income, a.cpm.toFixed(1)]));
+    const lines = [head].concat(flatRows(shownRows.length ? shownRows : authors).map(a => [a.nick, a.id, a.follower, (mcnCache[a.id] ?? a.mcn ?? ''), bigLabels[String(a.id)] || '', tagsOfAuthor(a.id).join('、'), a.fansInc30, a.vvMid, a.zhi, a.ding, a.low ? a.low[0] : '', a.low ? a.low[1] : '', a.orders < 0 ? '查询中' : a.orders, a.posts30 + (a.postsCapped ? '+' : ''), a.orders < 0 ? '查询中' : a.income, a.cpm.toFixed(1)]));
     const cell = v => { let t = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };   // 防 Excel 把昵称当公式
     const csv = '﻿' + lines.map(r => r.map(cell).join(',')).join('\n');
     const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); el.download = `${SITE === 'hh' ? '花火UP主' : '星图达人'}_${new Date().toISOString().slice(0, 10)}.csv`; el.click(); setTimeout(() => URL.revokeObjectURL(el.href), 5000);
@@ -2458,7 +2552,9 @@
         const anims = below.map(n => n.animate([{ transform: 'none' }, { transform: `translateY(${-h}px)` }], { duration: 300, easing: 'cubic-bezier(.25,1,.4,1)', fill: 'forwards' }));
         const finish = () => {
           tr.remove(); anims.forEach(x => x.cancel());
+          const si = shownRows.findIndex(x => String(x.id) === id); if (si >= 0 && si < renderLimit) renderLimit--;   // 已显示的行少了一行：不减的话滚动加载会跳过一个人
           authors = authors.filter(x => String(x.id) !== id); shownRows = shownRows.filter(x => String(x.id) !== id);
+          if (tr.dataset.mem) setTimeout(() => { lastFk = null; render(); }, 400);   // 矩阵组里的号：重算组的合计和「N 个号」
           const sum = document.querySelector('#xtc-bar .sum:last-of-type'); if (sum) sum.textContent = sum.textContent.replace(/共 \d+ 人/, `共 ${authors.length} 人`);
           const bb = document.getElementById('xtc-blk'); if (bb) bb.textContent = `已屏蔽 ${Object.keys(blocked).length} 人`; else setTimeout(() => { lastFk = null; render(); }, 1500);   // 第一次屏蔽要出「已屏蔽」按钮，稍后静默重画一次
         };
@@ -2509,20 +2605,29 @@
   // 搜索关键词不保存、不恢复：刷新后花火的搜索框是空的，若把关键词写回请求参数，就成了界面上看不见的隐藏条件
   // （曾经出现：参数里留着「豆包工作」，界面只显示报价+粉丝两个条件，结果一直是 0 人）
   const HH_KW_KEYS = ['main_search', 'nickname_or_mids'];
-  const hhStripKw = o => { const c = Object.assign({}, o); for (const k of HH_KW_KEYS) delete c[k]; return c; };
+  // 临时条件（UP主清单、标签包、指定 UP）也不保存、不恢复：曾被自动化测试点进去存下来，刷新后变成看不见的条件
+  const HH_TMP_KEYS = ['folder_id', 'label_array', 'mids', 'upper_mid'];
+  const hhStripKw = o => { const c = Object.assign({}, o); for (const k of HH_KW_KEYS.concat(HH_TMP_KEYS)) delete c[k]; return c; };
+  // 测试开关：sessionStorage.xtcols_test = '1' 或浏览器被自动化控制时，筛选条件不保存也不恢复（回归脚本点筛选不会污染用户的条件）
+  const filterFrozen = () => { try { return navigator.webdriver || sessionStorage.getItem('xtcols_test') === '1'; } catch (e) { return false; } };
+  let hhSeenAt = 0;
   function hhFilterTick() {
-    if (!/#\/upper\/index\/content/.test(location.hash)) { hhFilterRestored = false; return; }
+    if (!/#\/upper\/index\/content/.test(location.hash)) { hhSeenAt = 0; return; }   // 离开再回来不再重新恢复（以前会把另一个标签页存的条件套到这个标签页上）
+    if (filterFrozen()) return;
     if (!hhVueHost || !hhVueHost.isConnected) hhVueHost = [...document.querySelectorAll('body > *, body > * > *')].find(e => e.__vue_app__) || null;
     const host = hhVueHost; const pin = host && host.__vue_app__.config.globalProperties.$pinia;
-    const sq = pin && pin._s.get('square'); if (!sq || !sq.$state.upperList || !sq.$state.upperList.length) return;   // 等第一页出来再动
+    const sq = pin && pin._s.get('square'); if (!sq || !sq.$state.params) return;
     const st = sq.$state;
     if (!hhFilterRestored) {
+      if (!hhSeenAt) hhSeenAt = Date.now();
+      if (!(st.upperList && st.upperList.length) && Date.now() - hhSeenAt < 8000) return;   // 恢复要等第一页出来（最多等 8 秒，0 人的条件也能恢复）
       hhFilterRestored = true;
       let saved = null; try { saved = JSON.parse(localStorage.getItem(FILTER_KEY) || 'null'); } catch (e) {}
       if (saved && saved.params) {
-        saved.params = hhStripKw(saved.params);   // 旧版本存进去的关键词丢掉
+        saved.params = hhStripKw(saved.params);   // 旧版本存进去的关键词、临时条件丢掉
         const cur = Object.assign({}, st.params); delete cur.page; delete cur.size; delete cur.request_id;
         const kwLeft = HH_KW_KEYS.some(k => cur[k]);   // 当前参数里残留着关键词（搜索框却是空的）也要重搜一次
+        for (const k of HH_TMP_KEYS) delete cur[k];
         if (kwLeft || JSON.stringify(hhStripKw(cur)) !== JSON.stringify(saved.params)) {
           try {
             sq.$patch(x => { Object.assign(x.params, saved.params, { page: 1 }); for (const k of HH_KW_KEYS) if (k in x.params) x.params[k] = ''; if (saved.page) Object.assign(x.page, saved.page); if (saved.nsp) Object.assign(x.newSearchParams, saved.nsp); if (saved.tags) Object.assign(x.tags, saved.tags); });
@@ -2532,12 +2637,13 @@
       }
       return;
     }
-    const pr = hhStripKw(st.params); delete pr.page; delete pr.size; delete pr.request_id;
+    const pr = hhStripKw(st.params); delete pr.page; delete pr.size; delete pr.request_id;   // 筛到 0 人也照样保存（以前要求列表非空，刷新后恢复成上一组条件）
     const snap = JSON.stringify({ params: pr, page: st.page, nsp: st.newSearchParams, tags: st.tags });
     if (snap !== hhLastF) { hhLastF = snap; try { localStorage.setItem(FILTER_KEY, snap); } catch (e) {} }
   }
   function filterTick() {
     if (SITE === 'hh') return hhFilterTick();
+    if (filterFrozen()) return;
     if (!/\/creator\/market/.test(location.pathname)) { filtersRestored = false; mkStore = null; return; }
     const st = marketStore(); if (!st) return;
     const fr = st.marketFiltersReturn, sr = st.marketSearchReturn || {};
@@ -2565,42 +2671,71 @@
   // 数据存在「这个浏览器 + 星图网站」里，换星图账号不受影响；备份防的是清浏览器数据、换 Chrome 目录、磁盘紧张被清
   const BK_URL = 'http://127.0.0.1:17892/backup/' + (SITE === 'hh' ? 'hh-' : '');
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // 申请持久存储，磁盘紧张时不被自动清
-  const lsSnap = () => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('xtcols_') && !['xtcols_gh', 'xtcols_devid', 'xtcols_gw'].includes(k) && !/_\d{4}-\d{2}-\d{2}$/.test(k)) o[k] = localStorage.getItem(k); } return o; };   // 按天计的额度计数不备份
-  const bkGet = n => F.call(window, BK_URL + n).then(r => r.json()).catch(() => null);
-  const bkPut = (n, data) => F.call(window, BK_URL + n, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ts: Date.now(), data }) }).then(r => r.ok).catch(() => false);
+  // v3.36：每个浏览器目录先写自己的那份（ls-<设备>），只有数据不比现有的少、或现有的本来就是自己写的，才更新共用的那份（ls / idb）。
+  // 以前谁启动谁整份覆盖：测试用的新浏览器目录、换下来的旧目录会把主力浏览器的备份冲掉，真丢数据时恢复回来的是测试数据
+  const BK_SKIP = ['xtcols_gh', 'xtcols_devid', 'xtcols_gw', 'xtcols_alive', 'xtcols_bk_idb', FILTER_KEY];
+  const lsSnap = () => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('xtcols_') && !BK_SKIP.includes(k) && !/_\d{4}-\d{2}-\d{2}$/.test(k)) o[k] = localStorage.getItem(k); } return o; };   // 按天计的额度计数、筛选条件不备份
+  const bkDev = (() => { let d = localStorage.getItem('xtcols_devid'); if (!d) { d = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('xtcols_devid', d); } catch (e) {} } return String(d).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'x'; })();
+  const bkGet = n => F.call(PW, BK_URL + n).then(r => r.json()).catch(() => null);
+  const bkPut = (n, data, meta) => F.call(PW, BK_URL + n, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ ts: Date.now(), dev: bkDev }, meta || {}, { data })) }).then(r => r.ok).catch(() => false);
+  let bkShared = { ls: null, idb: null };   // 共用那份的 {dev, n}（启动时读到的）
+  const bkMine = (kind, n) => { const s0 = bkShared[kind]; return !s0 || !s0.dev || s0.dev === bkDev || n >= (s0.n || 0); };
+  let bkNoFlush = false;
   let lastLs = '', bkBusy = false;
   let lastIdbBk = 0;
   const gz = async str => { const cs = new Blob([str]).stream().pipeThrough(new CompressionStream('gzip')); const buf = new Uint8Array(await new Response(cs).arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); return btoa(bin); };
   const gunzip = async b64 => { const bin = atob(b64), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); };
   async function bkFlush(force) {
-    if (MOB) return;
+    if (MOB || bkNoFlush) return;
     if (bkBusy) return; bkBusy = true;
     try { await bkReady; } catch (e) { bkBusy = false; return; }
     try {
-      const ls = lsSnap(), str = JSON.stringify(ls);
-      if (str !== lastLs && Object.keys(ls).length && await bkPut('ls', ls)) lastLs = str;
-      if (idbDirty && (force || Date.now() - lastIdbBk > 30 * 60 * 1000)) { idbDirty = false; lastIdbBk = Date.now(); const all = await idb.all(); if (all.length && !(await bkPut('idb', { gz: await gz(JSON.stringify(all)) }))) idbDirty = true; }   // 达人缓存压缩后最多 30 分钟备份一次
+      const ls = lsSnap(), str = JSON.stringify(ls), n = Object.keys(ls).length;
+      if (str !== lastLs && n && await bkPut('ls-' + bkDev, ls, { n })) { lastLs = str; const bi = bkShared.idb || {}; if (bkMine('ls', n) && await bkPut('ls', ls, { n, idbDev: bi.dev || '', idbN: bi.n || 0 })) bkShared.ls = { dev: bkDev, n }; }   // 共用 idb 是谁写的记在 ls 里（ls 小，启动时读它就知道，不用下载整库）
+      if (idbDirty && (force || Date.now() - lastIdbBk > 30 * 60 * 1000)) { idbDirty = false; lastIdbBk = Date.now(); const all = await idb.all(); const z = all.length ? await gz(JSON.stringify(all)) : '';   // 达人缓存压缩后最多 30 分钟备份一次
+        if (all.length) { if (!(await bkPut('idb-' + bkDev, { gz: z }, { n: all.length }))) idbDirty = true; else { try { localStorage.setItem('xtcols_bk_idb', String(Date.now())); } catch (e) {} if (bkMine('idb', all.length) && await bkPut('idb', { gz: z }, { n: all.length })) { bkShared.idb = { dev: bkDev, n: all.length }; lastLs = ''; } } } }
     } finally { bkBusy = false; }
   }
   const bkReady = (async () => {
     if (MOB) return;   // 手机上没有本机备份服务，不去请求 127.0.0.1
     let restored = 0;
     const ls = await bkGet('ls');
-    if (ls && ls.data) for (const [k, v] of Object.entries(ls.data)) if (!['xtcols_devid', 'xtcols_gw'].includes(k) && localStorage.getItem(k) === null) {   // 设备编号不恢复：两个浏览器拿到同一个编号会互相看不见
+    if (ls) { bkShared.ls = { dev: ls.dev || '', n: ls.n || (ls.data ? Object.keys(ls.data).length : 0) }; if (ls.idbDev) bkShared.idb = { dev: ls.idbDev, n: ls.idbN || 0 }; }
+    // 只在本机数据确实被清掉时恢复（「活着」标记没了）：以前是「本机没有这个键就补回」，会把插件主动删掉的键（失效的 Gist 编号等）复活
+    const wiped = localStorage.getItem('xtcols_alive') === null;
+    if (wiped && ls && ls.data) for (const [k, v] of Object.entries(ls.data)) if (!BK_SKIP.includes(k) && localStorage.getItem(k) === null) {   // 设备编号不恢复：两个浏览器拿到同一个编号会互相看不见
       try { localStorage.setItem(k, v); restored++; } catch (e) {} }
-    if (!(await idb.get('pagecache'))) {
+    const hasPc = !!(await idb.get('pagecache'));
+    if (!hasPc) {
       const db = await bkGet('idb');
+      if (db) bkShared.idb = { dev: db.dev || '', n: db.n || 0 };
       let rows = db && db.data; if (rows && rows.gz) { try { rows = JSON.parse(await gunzip(rows.gz)); } catch (e) { rows = null; } }
       if (Array.isArray(rows)) { for (const [k, v] of rows) await idb.set(k, v); restored += rows.length; }
     }
-    if (restored && !sessionStorage.getItem('xtcols_restored')) { sessionStorage.setItem('xtcols_restored', '1'); location.reload(); return; }
-    if (restored) setTimeout(() => toast('已从本机备份恢复插件数据'), 3000);
-    idbDirty = true; lastLs = '';   // 启动后先同步一次，保证备份是最新的
+    try { localStorage.setItem('xtcols_alive', '1'); } catch (e) {}
+    // 恢复了数据必须刷新：内存里还是启动时读到的空数据，不刷新的话随后任何一次保存都会把刚恢复的数据冲掉（每份备份只自动刷新一次，防止死循环）
+    if (restored) { const tag = String((ls && ls.ts) || 0); if (sessionStorage.getItem('xtcols_restored') !== tag) { sessionStorage.setItem('xtcols_restored', tag); location.reload(); return; } bkNoFlush = true; console.warn('[收入视角] 恢复后刷新仍读不到数据，本次不写备份'); return; }
+    if (wiped) setTimeout(() => toast('已从本机备份恢复插件数据'), 3000);
+    idbDirty = idbDirty || !hasPc || Date.now() - (+localStorage.getItem('xtcols_bk_idb') || 0) > 864e5; lastLs = '';   // 启动时只备份 localStorage；整库只在有改动或超过 1 天没备份时才传（以前每次打开都整库压缩上传约 3MB）
     setTimeout(() => bkFlush(true), 20000);
   })();
   setInterval(bkFlush, 3 * 60 * 1000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { bkFlush(false); flushPageCache(); } });   // 切后台只备份 localStorage，整库最多 30 分钟一次
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { bkFlush(false); flushPageCache(); } else if (hhRenderDue) { hhRenderDue = false; schedule(); } });   // 切后台只备份 localStorage，整库最多 30 分钟一次
   setTimeout(() => idb.prune((k, v) => String(k).startsWith('vid:') && (!v || !v.d || Date.now() - v.ts > CACHE_DAYS * DAY)), 15000);   // 清掉过期/作废的视频缓存
+
+  // 手机：筛选面板背后的灰色遮罩只是 box-shadow 画出来的，挡不住点击——点灰色区域想关面板，点击会落到下面的「清空」或别的筛选上。
+  // 按下时面板开着、且按在面板外：放行按下（花火自己会关面板），吞掉随后的那次 click，等于点遮罩只关面板
+  if (MOB && SITE === 'hh') {
+    const POP_SEL = '.bd-popper.drop-select-popover, .bd-popper.bd-select-dropdown, .bd-popper.bd-select__popper, .bd-popper.bd-cascader__dropdown';
+    const popOpen = () => [...document.querySelectorAll(POP_SEL)].some(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none');
+    let eatUntil = 0, synth = false;
+    PW.addEventListener('pointerdown', e => { if (synth || !e.isTrusted) return; const t = e.target; eatUntil = t && t.closest && !t.closest('.bd-popper,#xtc-pop,#xtc-menu') && popOpen() ? Date.now() + 800 : 0; }, true);
+    PW.addEventListener('click', e => {
+      if (synth || !e.isTrusted || Date.now() > eatUntil) return; eatUntil = 0;
+      e.preventDefault(); e.stopImmediatePropagation();
+      setTimeout(() => { if (!popOpen()) return; synth = true; try { for (const ty of ['mousedown', 'mouseup', 'click']) document.body.dispatchEvent(new MouseEvent(ty, { bubbles: true, cancelable: true, view: PW })); } finally { synth = false; } }, 60);   // 花火没在按下时关面板的，补一次点空白处
+    }, true);
+  }
 
   // 列表区域会被星图重新渲染，用节流的观察器保持替换状态
   let timer = null;
