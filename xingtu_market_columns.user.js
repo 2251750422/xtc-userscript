@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.36
+// @version      3.37
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -56,7 +56,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.36';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.37';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -966,7 +966,29 @@
   }
   // 后台按顺序补查近30天商单数（每 0.8 秒 1 个），查到就更新这一行并重排
   const hhQueue = [], hhQueued = new Set(), hhFail = {}; let hhBusy = false, hhRenderT = null, hhRenderDue = false, hhStop = '', hhFailRun = 0, hhTotal = 0;   // hhTotal：这一轮补查一共多少位（算进度用）   // hhFail：查失败的 id → 下次可重试的时间
-  function hhEnqueue(rows) { const now = Date.now(); if (!hhQueue.length) hhTotal = 0; const n0 = hhQueue.length; for (const a of rows) if (a.orders < 0 && !hhQueued.has(a.id) && !(hhFail[a.id] > now)) { hhQueued.add(a.id); hhQueue.push(a.id); } hhTotal += hhQueue.length - n0; hhPump(); }
+  // 当前正在看的行优先（v3.37）：以前先进先出，前面浏览过的条件排了几千个，新搜到的 UP 要排到最后、一直「查询中」。
+  // 现在每次重画都把当前列表里还不知道的、按显示顺序插到队首；屏幕前 HH_PRI_N 个即使别的设备在补查，本机也直接查（不等它）
+  const HH_PRI_N = 20; let hhPri = new Set();
+  function hhEnqueue(rows) {
+    const now = Date.now(); if (!hhQueue.length) hhTotal = 0; const n0 = hhQueue.length;
+    const want = []; for (const a of rows) if (a.orders < 0 && !(hhFail[a.id] > now)) want.push(a.id);
+    for (const id of want) if (!hhQueued.has(id)) { hhQueued.add(id); hhQueue.push(id); }
+    hhTotal += hhQueue.length - n0;
+    if (want.length) { const ws = new Set(want), rest = hhQueue.filter(id => !ws.has(id)); hhQueue.length = 0; hhQueue.push(...want, ...rest); }
+    hhPri = new Set(want.slice(0, HH_PRI_N));
+    if (hhBC && hhPri.size && document.visibilityState === 'visible') { const k = [...hhPri].join(','); if (k !== hhPriSent) { hhPriSent = k; try { hhBC.postMessage({ pri: [...hhPri] }); } catch (e) {} } }
+    hhPump();
+  }
+  // 同一台电脑开了多个花火标签页时只有抢到锁的那个在补查：正在看的标签页把要优先查的 UP 发给它，它插到自己队首（结果经 localStorage 回来）
+  let hhPriSent = '';
+  const hhBC = SITE === 'hh' && typeof BroadcastChannel === 'function' ? new BroadcastChannel('xtc-hh-pri') : null;
+  if (hhBC) hhBC.onmessage = e => {
+    const ids = (e.data && Array.isArray(e.data.pri) ? e.data.pri : []).map(String).filter(id => /^\d{1,20}$/.test(id) && hhOrdOf(id) < 0).slice(0, HH_PRI_N);
+    if (!ids.length) return;
+    const ws = new Set(ids), rest = hhQueue.filter(id => !ws.has(String(id)));
+    for (const id of ids) hhQueued.add(id);
+    hhQueue.length = 0; hhQueue.push(...ids, ...rest); hhPri = new Set(ids); hhPump();
+  };
   function hhApply(id, n) {
     for (const list of pageCache.values()) for (const a of list) if (String(a.id) === id) { a.orders = n; a.income = a.low && n > 0 ? a.low[1] * n : 0; }
     for (const r of responses) for (const a of r.list) if (String(a.id) === id) { a.orders = n; a.income = a.low && n > 0 ? a.low[1] * n : 0; }
@@ -1107,7 +1129,7 @@
     hhBusy = true; let worked = false, skipN = 0;   // 队列空就直接返回：以前每次重画都会走到 finally 强制写一次 Gist，把写入额度耗光
     try {
       while (hhQueue.length && !hhStop) {
-        if (hhJob.other()) break;   // 别的设备正在补查：不重复查，等它的结果同步过来（每 20 秒复查一次）
+        if (hhJob.other() && !hhPri.has(hhQueue[0])) break;   // 别的设备正在补查：不重复查，等它的结果同步过来（每 20 秒复查一次）；但眼前这几个本机直接查
         const id = hhQueue.shift(); hhQueued.delete(id);   // 出队即移出，3 天后过期能重新排队（以前留在集合里，过期后永远「查询中」）
         if (hhOrdOf(id) >= 0) { if (++skipN % 50 === 0) await new Promise(r => setTimeout(r, 0)); continue; }   // 已知的不再逐个遍历整个缓存（显示时会自动校正），批量跳过时让出主线程不卡页面
         try {
