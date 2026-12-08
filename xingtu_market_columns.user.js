@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.37
+// @version      3.40
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -56,7 +56,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.37';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.40';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -1177,6 +1177,79 @@
   const homeVid = v => ({ aid: v.id, item_id: v.bv_id, video_id: v.bv_id, item_title: v.title, cover: String(v.cover || '').replace(/^http:/, 'https:'), play: (v.cnt_info || {}).play, danmu: (v.cnt_info || {}).danmaku, duration: v.duration, create_time: v.pubtime });
   const homeJ = u => fetch(u, { credentials: 'include' }).then(r => r.json()).then(j => { if (!j || j.code !== 0) throw new Error((j && j.message) || 'refused'); return j.data; });
   const homeListUrl = (mid, oid) => `https://api.bilibili.com/x/v2/medialist/resource/list?type=1&biz_id=${mid}&ps=20&direction=false&desc=true&otype=2${oid ? '&oid=' + oid : ''}`;
+  // ---------- 经营时间（v3.40）：最早一条公开投稿到今天；悬停看第一条爆款 ----------
+  // 同一个 medialist 接口按时间正序（desc=false）取，往后翻页（oid=上一页最后一条）一路找第一条爆款。
+  // 注意：正序时接口会把不可见的视频（删除/私密/充电专属）从当页剔掉，ps=1 可能拿到空列表，所以先取 20 条、空了再取 100 条
+  // 爆款 = 播放量 ≥ max(10 万, 当前粉丝数)；删掉/私密的视频接口里没有，所以是「最早一条还公开的投稿」
+  const ascUrl = (mid, ps, oid) => `https://api.bilibili.com/x/v2/medialist/resource/list?type=1&biz_id=${mid}&ps=${ps}&direction=false&desc=false&otype=2${oid ? '&oid=' + oid : ''}`;
+  const SINCE_KEY = 'xtcols_since_v2', SINCE_TTL = 30 * 864e5, SINCE_MAX = 6000, HIT_PAGES = 10, HIT_PS = 100;
+  const sinceCache = (() => { try { const o = JSON.parse(localStorage.getItem(SINCE_KEY) || '{}'); for (const k in o) if (!o[k] || Date.now() - o[k].at > (o[k].miss ? 864e5 : SINCE_TTL)) delete o[k]; return o; } catch (e) { return {}; } })();
+  try { localStorage.removeItem('xtcols_since_v1'); } catch (e) {}   // v1 里有被误标成「无公开投稿」的记录，作废
+  let sinceSaveT = 0;
+  // 节流（最多 3 秒写一次）而不是去抖：后台一直在查时去抖会一直推迟，关掉页面就全丢了
+  const saveSince = now => { if (sinceSaveT && !now) return; clearTimeout(sinceSaveT); sinceSaveT = setTimeout(() => { sinceSaveT = 0; const ks = Object.keys(sinceCache); if (ks.length > SINCE_MAX) for (const k of ks.sort((a, b) => sinceCache[a].at - sinceCache[b].at).slice(0, ks.length - SINCE_MAX)) delete sinceCache[k]; try { localStorage.setItem(SINCE_KEY, JSON.stringify(sinceCache)); } catch (e) {} }, now ? 0 : 3000); };
+  PW.addEventListener('pagehide', () => { if (sinceSaveT) { clearTimeout(sinceSaveT); sinceSaveT = 0; try { localStorage.setItem(SINCE_KEY, JSON.stringify(sinceCache)); } catch (e) {} } });
+  const sinceMonths = t => { const d0 = new Date(t * 1000), d1 = new Date(); let m = (d1.getFullYear() - d0.getFullYear()) * 12 + d1.getMonth() - d0.getMonth(); if (d1.getDate() < d0.getDate()) m--; return Math.max(0, m); };
+  const sinceFmt = t => { const m = sinceMonths(t); if (m < 1) return '不足1个月'; const y = Math.floor(m / 12), mo = m % 12; return y ? `${y}年${String(mo).padStart(2, '0')}个月` : `${mo}个月`; };
+  const ymd = t => { const d = new Date(t * 1000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  function sinceCell(id) {
+    if (SITE !== 'hh') return '<span class="xtc-sub" title="抖音拿不到最早投稿时间">—</span>';
+    const c = sinceCache[id];
+    if (!c || c.tUnknown) return '<span class="xtc-sub">查询中…</span>';
+    if (c.miss) return '<span class="xtc-sub" title="接口没返回这位 UP 的投稿，明天自动重查">暂未取到</span>';
+    if (!c.t) return '<span class="xtc-sub">无公开投稿</span>';
+    return `<b>${sinceFmt(c.t)}</b><div class="xtc-sub">${ymd(c.t)} 起</div>`;
+  }
+  const sinceVal = id => { const c = sinceCache[id]; return c && c.t && !c.tUnknown ? Date.now() / 1000 - c.t : 0; };
+  const sinceQ = [], sinceQd = new Set(); let sinceBusy = false, sinceStopUntil = 0;
+  const biliBlocked = e => /412|-352|-412|风控|频繁|request was banned/i.test(String(e && e.message));
+  function sinceEnqueue(rows) {   // 当前显示的行按顺序插到队首（和商单数补查一样：眼前的先查）
+    if (SITE !== 'hh') return;
+    const want = []; for (const a of rows.flatMap(x => (x.isMx ? x.members : [x]))) { const id = String(a.id); if (!sinceCache[id] || sinceCache[id].tUnknown) want.push(id); }
+    if (!want.length) return;
+    const ws = new Set(want), rest = sinceQ.filter(id => !ws.has(id)); sinceQ.length = 0; sinceQ.push(...want, ...rest); for (const id of want) sinceQd.add(id);
+    if (sinceQ.length > 2000) for (const id of sinceQ.splice(2000)) sinceQd.delete(id);
+    sincePump();
+  }
+  async function sincePump() {
+    if (sinceBusy || Date.now() < sinceStopUntil) return; sinceBusy = true;
+    try {
+      while (sinceQ.length) {
+        if (document.visibilityState !== 'visible') { await new Promise(r => setTimeout(r, 3000)); continue; }
+        const id = sinceQ.shift(); sinceQd.delete(id); if (sinceCache[id] && !sinceCache[id].tUnknown) continue;
+        try {
+          let d = await homeJ(ascUrl(id, 20)), v = d && d.media_list && d.media_list[0];
+          if (!v && d && d.has_more) { await new Promise(r => setTimeout(r, 500)); d = await homeJ(ascUrl(id, 100)); v = d && d.media_list && d.media_list[0]; }
+          const c0 = sinceCache[id] || (sinceCache[id] = {}); c0.t = v ? +v.pubtime || 0 : 0; c0.at = Date.now(); delete c0.tUnknown;   // 保留已找过的爆款
+          if (!v && d && d.has_more) c0.miss = 1; else delete c0.miss;   // 还有视频却一条都没给：不能说成「无公开投稿」
+          saveSince();
+          const td = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td.xtc-since`); if (td) td.innerHTML = sinceCell(id);
+          if (sortKey === 'since') { clearTimeout(sincePump.rT); sincePump.rT = setTimeout(schedule, 3000); }
+        } catch (e) { if (biliBlocked(e)) { sinceQ.unshift(id); sinceQd.add(id); sinceStopUntil = Date.now() + 10 * 6e4; setTimeout(sincePump, 10 * 6e4 + 1000); return; } }   // B站风控：停 10 分钟
+        await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
+      }
+    } finally { sinceBusy = false; }
+  }
+  // 第一条爆款：悬停时才找（要翻页），找过的记住；翻到 HIT_PAGES 页还没找到就记下位置，下次悬停接着往后找
+  const hitJobs = {};
+  function findHit(id, fans, onStep) {
+    const c = sinceCache[id] || (sinceCache[id] = { t: 0, at: Date.now(), tUnknown: true });
+    const th = Math.max(1e5, +fans || 0);
+    if (c.hit && c.hit.th === th && (c.hit.v || c.hit.done)) return Promise.resolve(c.hit);
+    if (hitJobs[id]) return hitJobs[id];
+    return (hitJobs[id] = (async () => {
+      const h = c.hit && c.hit.th === th ? c.hit : (c.hit = { th, n: 0, oid: '', v: null, done: false });
+      for (let pg = 0; pg < HIT_PAGES && !h.v && !h.done; pg++) {
+        const d = await homeJ(ascUrl(id, HIT_PS, h.oid)); const l = (d && d.media_list) || [];
+        if ((c.tUnknown || c.miss) && !h.oid && l[0]) { c.t = +l[0].pubtime || 0; delete c.tUnknown; delete c.miss; }
+        for (let i = 0; i < l.length; i++) { const v = l[i], play = +((v.cnt_info || {}).play) || 0; if (play >= th) { h.v = { bv: v.bv_id, title: v.title || '', cover: String(v.cover || '').replace(/^http:/, 'https:'), play, pub: +v.pubtime || 0, idx: h.n + i + 1 }; break; } }
+        h.n += l.length; if (!h.v) { if (!l.length || !(d && d.has_more)) h.done = true; else h.oid = l[l.length - 1].id; }
+        c.at = Date.now(); saveSince(); onStep && onStep(h);
+        if (!h.v && !h.done) await new Promise(r => setTimeout(r, 350));
+      }
+      return h;
+    })().finally(() => { delete hitJobs[id]; }));
+  }
   function hhHome(mid) {
     if (homeCache[mid]) return Promise.resolve(homeCache[mid]);
     return (homeCache[mid] = Promise.all([homeJ(`https://api.bilibili.com/x/web-interface/card?mid=${mid}&photo=true`), homeJ(homeListUrl(mid)), hhJson(`${HH_API}representative/list?type=2&upper_mid=${mid}`).catch(() => null)])
@@ -1242,7 +1315,7 @@
       mcnBusyIds.add(id);
       try {
         const r = await hhJson(`${HH_API}portrait?upper_mid=${id}`); mcnCache[id] = String((r && r.mcn_company_name) || ''); saveMcn();
-        const td = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td:nth-child(2)`);
+        const td = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td:nth-child(3)`);
         if (td) { td.innerHTML = mcnCache[id] && !/花火计划个人UP主/.test(mcnCache[id]) ? esc(mcnCache[id]) : '<span class="xtc-sub">无/独立</span>'; td.animate([{ background: '#fff3bf' }, { background: 'transparent' }], { duration: 900 }); }
       } catch (e) { mcnFail.set(id, Date.now() + 10 * 60 * 1000); } finally { mcnBusyIds.delete(id); }
       return;
@@ -1252,7 +1325,7 @@
     try {
       const j = await getJson(`${BASE_API}?o_author_id=${id}&platform_source=1&platform_channel=1&recommend=false`);
       mcnCache[id] = j.mcn_name || ''; saveMcn(); addView(id);
-      const td = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td:nth-child(2)`);
+      const td = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td:nth-child(3)`);
       if (td) { td.innerHTML = mcnCache[id] ? esc(mcnCache[id]) : '<span class="xtc-sub">无/独立</span>'; td.animate([{ background: '#fff3bf' }, { background: 'transparent' }], { duration: 900 }); }
     } catch (e) { mcnFail.set(id, Date.now() + 10 * 60 * 1000); } finally { mcnBusyIds.delete(id); }
   }
@@ -1830,10 +1903,45 @@
     a.onmouseleave = popHide;
   });
 
+  // 经营时间格：电脑悬停 / 手机点一下，弹出第一条爆款（播放量 ≥ max(10 万, 当前粉丝数)）
+  let hitEl = null, hitId = '', hitShowT = 0, hitHideT = 0;
+  const hitHide = () => { clearTimeout(hitShowT); clearTimeout(hitHideT); hitHideT = setTimeout(() => { if (hitEl) hitEl.remove(); hitEl = null; hitId = ''; }, MOB ? 0 : 250); };
+  function hitShow(td) {
+    const id = td.dataset.id; if (!id || SITE !== 'hh') return;
+    const row = findRow(id) || {}, fans = +row.follower || 0, th = Math.max(1e5, fans);
+    clearTimeout(hitHideT); if (!hitEl) { hitEl = document.createElement('div'); hitEl.id = 'xtc-hit'; document.body.appendChild(hitEl); hitEl.onmouseenter = () => clearTimeout(hitHideT); hitEl.onmouseleave = hitHide; }
+    hitId = id;
+    const place = () => { if (MOB || !hitEl) return; const r = td.getBoundingClientRect(), h = hitEl.offsetHeight || 300; hitEl.style.left = Math.min(innerWidth - 312, Math.max(8, r.left)) + 'px'; hitEl.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px'; };
+    const rule = `爆款 = 播放 ≥ ${W(th)}（10万 和 粉丝数 取大）`;
+    const paint = h => {
+      if (!hitEl || hitId !== id) return;
+      const c = sinceCache[id] || {};
+      if (h && h.v) { const v = h.v, m = c.t ? sinceMonths(c.t) - sinceMonths(v.pub) : null;
+        hitEl.innerHTML = `<div class="hd">第一条爆款</div><a href="https://www.bilibili.com/video/${esc(v.bv)}" target="_blank" rel="noopener"><img src="${/^https:\/\//.test(v.cover) ? esc(v.cover) + '@320w_200h_1c.webp' : ''}" referrerpolicy="no-referrer"><div class="tt">${esc(v.title)}</div></a>`
+          + `<div class="s">播放 <b style="color:#fb7299">${W(v.play)}</b> · ${ymd(v.pub)} 发布 · 第 ${v.idx} 条公开投稿${m != null ? ` · 开始投稿后第 ${m + 1} 个月` : ''}</div><div class="s" style="margin-top:4px">${rule}</div>`; }
+      else if (h && h.done) hitEl.innerHTML = `<div class="hd">还没有爆款</div><div class="s">全部 ${h.n} 条公开投稿里，没有播放 ≥ ${W(th)} 的视频</div><div class="s" style="margin-top:4px">${rule}</div>`;
+      else hitEl.innerHTML = `<div class="hd">正在找第一条爆款…</div><div class="s">从最早的投稿往后翻，已看 ${h ? h.n : 0} 条${h && h.n >= HIT_PAGES * HIT_PS ? '（这次先翻到这里，再悬停一次接着往后找）' : ''}</div><div class="s" style="margin-top:4px">${rule}</div>`;
+      place();
+    };
+    const c0 = sinceCache[id]; paint(c0 && c0.hit && c0.hit.th === th ? c0.hit : null);
+    findHit(id, fans, paint).then(h => { paint(h); const td2 = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td.xtc-since`); if (td2) td2.innerHTML = sinceCell(id); })
+      .catch(e => { if (hitEl && hitId === id) { hitEl.innerHTML = `<div class="hd">没查到</div><div class="s">${biliBlocked(e) ? 'B站提示请求太频繁，过几分钟再试' : esc(e.message || '网络错误')}</div>`; place(); } });
+  }
+  document.addEventListener('mouseover', e => {
+    if (MOB) return; const td = e.target && e.target.closest && e.target.closest('#xtc-table td.xtc-since'); if (!td) return;
+    if (hitId === td.dataset.id && hitEl) { clearTimeout(hitHideT); return; }
+    clearTimeout(hitShowT); hitShowT = setTimeout(() => hitShow(td), 300); td.onmouseleave = hitHide;
+  });
+  if (MOB) document.addEventListener('click', e => {
+    if (!e.target.closest) return; const td = e.target.closest('#xtc-table td.xtc-since');
+    if (td) { e.preventDefault(); e.stopPropagation(); if (hitId === td.dataset.id && hitEl) hitHide(); else hitShow(td); return; }
+    if (hitEl && !e.target.closest('#xtc-hit')) hitHide();
+  }, true);
+
   if (MOB) document.addEventListener('click', e => {   // 手机：点整张名片（不只是名字）就弹卡片；按钮、标签、别的链接照旧
     if (!e.target.closest) return;
     let a = e.target.closest('a.xtc-nick');
-    if (!a) { const tr = e.target.closest('#xtc-table tbody tr[data-id]'); if (!tr || tr.classList.contains('xtc-mx') || e.target.closest('button,input,select,textarea,label,a,.xtc-big,[data-act]')) return; a = tr.querySelector('a.xtc-nick'); if (!a) return; }
+    if (!a) { const tr = e.target.closest('#xtc-table tbody tr[data-id]'); if (!tr || tr.classList.contains('xtc-mx') || e.target.closest('button,input,select,textarea,label,a,.xtc-big,[data-act],td.xtc-since,#xtc-hit')) return; a = tr.querySelector('a.xtc-nick'); if (!a) return; }
     e.preventDefault(); e.stopPropagation(); clearTimeout(popShowT); clearTimeout(popHideT);
     if (popId === a.dataset.id && popEl) return; popShow(a);
   }, true);
@@ -2014,12 +2122,18 @@
   html.xtc-mob #xtc-table tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;background:#fff;border-radius:12px;padding:10px 12px;margin:8px 0;box-shadow:0 1px 4px rgba(0,0,0,.06);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   html.xtc-mob #xtc-table tbody tr td{display:block;padding:0;border:0!important;background:none!important;box-shadow:none!important;font-size:13px;min-width:0}
   html.xtc-mob #xtc-table tbody tr td:first-child{grid-column:1/-1;padding-left:0!important}
-  html.xtc-mob #xtc-table tbody tr td:nth-child(2)::before{content:'MCN';display:block;color:#9499a0;font-size:11px}
-  html.xtc-mob #xtc-table tbody tr td:nth-child(3){display:none}
-  html.xtc-mob #xtc-table tbody tr td:nth-child(4)::before{content:'客单价';display:block;color:#9499a0;font-size:11px}
-  html.xtc-mob #xtc-table tbody tr td:nth-child(5)::before{content:'近30天销量 / 投稿';display:block;color:#9499a0;font-size:11px}
-  html.xtc-mob #xtc-table tbody tr td:nth-child(6)::before{content:'月收入估算';display:block;color:#9499a0;font-size:11px}
-  html.xtc-mob #xtc-table tbody tr td:nth-child(7)::before{content:'CPM';display:block;color:#9499a0;font-size:11px}
+  html.xtc-mob #xtc-table tbody tr td:nth-child(2)::before{content:'经营时间';display:block;color:#9499a0;font-size:11px}
+  html.xtc-mob #xtc-table tbody tr td:nth-child(3)::before{content:'MCN';display:block;color:#9499a0;font-size:11px}
+  html.xtc-mob #xtc-table tbody tr td:nth-child(4){display:none}
+  html.xtc-mob #xtc-table tbody tr td:nth-child(5)::before{content:'客单价';display:block;color:#9499a0;font-size:11px}
+  html.xtc-mob #xtc-table tbody tr td:nth-child(6)::before{content:'近30天销量 / 投稿';display:block;color:#9499a0;font-size:11px}
+  html.xtc-mob #xtc-table tbody tr td:nth-child(7)::before{content:'月收入估算';display:block;color:#9499a0;font-size:11px}
+  html.xtc-mob #xtc-table tbody tr td:nth-child(8)::before{content:'CPM';display:block;color:#9499a0;font-size:11px}
+  #xtc-table td.xtc-since{white-space:nowrap;cursor:help}#xtc-table td.xtc-since b{font-weight:600}
+  #xtc-hit{position:fixed;z-index:2147483600;width:300px;background:#fff;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:12px;font-size:13px;color:#18191c;line-height:1.5}
+  #xtc-hit .hd{font-weight:700;margin-bottom:6px}#xtc-hit img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:6px;display:block;background:#f1f2f3}
+  #xtc-hit .tt{font-weight:600;margin:6px 0 2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}#xtc-hit .s{color:#9499a0;font-size:12px}#xtc-hit a{color:inherit;text-decoration:none}
+  html.xtc-mob #xtc-hit{left:8px!important;right:8px!important;top:auto!important;bottom:calc(12px + env(safe-area-inset-bottom))!important;width:auto}
   html.xtc-mob #xtc-table tbody tr.xtc-mx{background:#eef3ff}html.xtc-mob #xtc-table tbody tr.xtc-fav{background:#fff8d6;box-shadow:0 0 0 1px #f5d77a,0 1px 4px rgba(0,0,0,.06)}html.xtc-mob #xtc-table tbody tr[data-mem]{margin-left:14px;border-left:3px solid #b9c9ff}
   html.xtc-mob #xtc-table tbody tr.xtc-more,html.xtc-mob #xtc-table tbody tr td[colspan]{grid-column:1/-1}
   html.xtc-mob #xtc-pop{width:auto!important;max-width:none;height:86vh;max-height:86vh;box-sizing:border-box;overflow-y:auto;border-radius:16px 16px 0 0;padding:12px 12px 20px;-webkit-overflow-scrolling:touch}
@@ -2145,6 +2259,7 @@
 
   const COLS = [
     { k: 'nick', t: '达人信息', nosort: true },
+    { k: 'since', t: '经营时间' },
     { k: 'mcn', t: 'MCN', nosort: true },
     { k: 'cust', t: '客户/推广产品', nosort: true },
     { k: 'low', t: '客单价（取最低价）' },
@@ -2152,7 +2267,7 @@
     { k: 'income', t: '月收入估算' },
     { k: 'cpm', t: 'CPM' },
   ];
-  const sortVal = (a, k) => (k === 'low' ? (a.low ? a.low[1] : 0) : a[k] || 0);
+  const sortVal = (a, k) => (k === 'low' ? (a.low ? a.low[1] : 0) : k === 'since' ? (a.isMx ? Math.max(...a.members.map(m => sinceVal(String(m.id)))) : sinceVal(String(a.id))) : a[k] || 0);
 
   function custHtml(a) {
     const mine = tagsOfAuthor(a.id).slice(0, 8).map(x => `<span class="xtc-tag mine" title="你打的标签">${esc(x)}</span>`).join(' ');
@@ -2197,7 +2312,7 @@
     return `<tr class="xtc-mx${open ? ' open' : ''}" data-gid="${g.id}">
       <td><div class="xtc-au"><span class="mxav">${ava}</span><div><b class="mxn">${esc(g.nick)}</b><span class="mxc">矩阵 · ${ms.length} 个号</span> <a class="mxt">${open ? '收起 ▲' : '展开 ▼'}</a>
         <div class="xtc-sub">合计 ${W(g.follower)} 粉${g.tags ? ' · ' + esc(g.tags) : ''}${g.city ? ' · ' + esc(g.city) : ''}</div></div></div></td>
-      <td>${g.mcn ? esc(g.mcn) : '<span class="xtc-sub">—</span>'}</td><td><span class="xtc-sub">—</span></td>
+      <td><span class="xtc-sub">—</span></td><td>${g.mcn ? esc(g.mcn) : '<span class="xtc-sub">—</span>'}</td><td><span class="xtc-sub">—</span></td>
       <td>${g.low ? `<span class="xtc-low">${g.low[0]} ${Y(g.low[1])}</span>` : '-'}<div class="xtc-sub">${lows.length > 1 ? `各号 ${Y(lows[0])}~${Y(lows[lows.length - 1])}` : '各号同价'}</div></td>
       <td>${g.orders < 0 ? '<span class="xtc-sub">查询中…</span>' : `${g.pending ? '已知 ' : ''}<b>${g.orders}</b> 单`} / ${g.posts30} 条<div class="xtc-sub">${g.orders >= 0 && g.pending ? `另 ${g.pending} 个号查询中` : g.totalOrders ? '历史商单合计 ' + g.totalOrders + ' 个' : ''}</div></td>
       <td class="xtc-inc">${g.orders < 0 ? '<span class="xtc-sub">查询中…</span>' : Y(g.income)}<div class="xtc-sub">${g.orders >= 0 && g.pending ? `${ms.length - g.pending} 个号已知，${g.pending} 个查询中未计入` : ms.length + ' 个号合计'}</div></td><td><span class="xtc-sub">—</span></td></tr>`
@@ -2215,6 +2330,7 @@
     return `<tr data-id="${a.id}"${favs[String(a.id)] ? ' class="xtc-fav"' : ''}>
       <td><div class="xtc-au"><img src="${/^https:\/\//.test(a.avatar || '') ? esc(a.avatar) : ''}" loading="lazy"><div><a class="xtc-nick" data-id="${a.id}" href="${home}" target="_blank">${esc(a.nick)}</a><span class="xtc-mi"> <span class="xtc-dot">·</span> ${a.orders < 0 ? '月入查询中' : '月入¥' + Math.round(a.income)}</span>
         <div class="xtc-sub">${W(a.follower)} 粉 · ${esc(a.tags)}${a.city ? ' · ' + esc(a.city) : ''}</div></div>${bigHtml(String(a.id))}</div></td>
+      <td class="xtc-since" data-id="${a.id}">${sinceCell(String(a.id))}</td>
       <td>${mcn}</td>
       <td>${custHtml(a)}</td>
       <td>${lowTxt}<div class="xtc-sub">${price}${a.ecomAov ? '<br>带货客单价 ' + esc(a.ecomAov) : ''}${(a.otherPrices || []).map(([k, v]) => '<br>' + esc(k) + ' ' + Y(v)).join('')}</div></td>
@@ -2409,6 +2525,7 @@
     shownRows = rows;
     if (SITE === 'hh') hhEnqueue(flat);
     const rk = (view ? view.fk : '') + '|' + sortKey + '|' + sortDir; if (rk !== rlKey) { rlKey = rk; renderLimit = PAGE_ROWS; }   // 换条件/排序后从头显示
+    if (SITE === 'hh') sinceEnqueue(rows.slice(0, renderLimit));   // 经营时间：只查显示出来的行
     const total = flat.reduce((s, a) => s + a.income, 0), nMx = rows.filter(a => a.isMx).length;
     // 条件标签：手机一直显示；电脑在花火原生那排标签（带「清空」）没渲染出来时补上（例如刷新后恢复了条件，原生标签栏却是空的）
     const nativeChips = !MOB && SITE === 'hh' && (() => { const box = document.getElementById('contentUpperList'); for (let e = box && box.previousElementSibling; e; e = e.previousElementSibling) if ((e.textContent || '').includes('清空') && e.offsetParent) return true; return false; })();
@@ -2430,7 +2547,7 @@
         <button id="xtc-csv">导出 CSV</button>${SITE === 'hh' ? `<span id="xtc-found" class="sum">花火</span>` : ''}
         ${fillNote ? `<span class="sum" style="color:#fe2c55">${fillNote}</span>` : ''}${Object.keys(blocked).length ? `<button id="xtc-blk">已屏蔽 ${Object.keys(blocked).length} 人</button>` : ''}${MOB ? `<select id="xtc-msort">${COLS.filter(c => !c.nosort).map(c => `<option value="${c.k}"${sortKey === c.k ? ' selected' : ''}>按${c.t.replace(/（.*?）/, '')}${sortKey === c.k ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</option>`).join('')}</select>` : ''}<label title="名字开头相同、同 MCN/同头像/同报价的账号合并成一行"><input type="checkbox" id="xtc-mx" ${mergeMx ? 'checked' : ''}> 合并矩阵号</label>` : ''}
       </div>`) + (enabled ? `<table id="xtc-table"><thead><tr>${COLS.map(c => `<th data-k="${c.k}" class="${c.nosort ? 'nosort' : ''}">${c.t}${sortKey === c.k ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead>
-      <tbody>${rows.length ? rows.slice(0, renderLimit).map(rowHtml).join('') + moreRow(rows.length) : `<tr><td colspan="7" class="xtc-sub">${hhZero ? '花火按当前筛选条件一个 UP主都没搜到（是花火返回 0 人，不是插件过滤掉的），取消勾选或切回原列表也一样；请放宽报价、粉丝数等筛选条件' : !bv.done ? (fillErr || '正在查找符合条件的达人…') : srcPage.length ? (bv.capped ? `前 ${MAX_SCAN} 页（${MAX_SCAN * (view ? view.limit : 20)} 人）里没有更多近30天有单的达人，可以换个条件，或取消勾选「隐藏近30天 0 单」` : '按当前条件，已经没有近30天有单的达人了') : responses.length ? '没有符合当前条件的达人' : '等待列表数据…（翻页或改筛选后自动刷新）'}</td></tr>`}</tbody></table>` : '');
+      <tbody>${rows.length ? rows.slice(0, renderLimit).map(rowHtml).join('') + moreRow(rows.length) : `<tr><td colspan="8" class="xtc-sub">${hhZero ? '花火按当前筛选条件一个 UP主都没搜到（是花火返回 0 人，不是插件过滤掉的），取消勾选或切回原列表也一样；请放宽报价、粉丝数等筛选条件' : !bv.done ? (fillErr || '正在查找符合条件的达人…') : srcPage.length ? (bv.capped ? `前 ${MAX_SCAN} 页（${MAX_SCAN * (view ? view.limit : 20)} 人）里没有更多近30天有单的达人，可以换个条件，或取消勾选「隐藏近30天 0 单」` : '按当前条件，已经没有近30天有单的达人了') : responses.length ? '没有符合当前条件的达人' : '等待列表数据…（翻页或改筛选后自动刷新）'}</td></tr>`}</tbody></table>` : '');
     if (popEl && popId) { const tr = wrap.querySelector(`#xtc-table tbody tr[data-id="${popId}"]`); if (tr) { tr.classList.add('xtc-cur'); wrap.querySelector('#xtc-table').classList.add('xtc-dim'); const na = tr.querySelector('a.xtc-nick'); if (na) popAnchor = na; } }   // 表格重画后保持高亮
     setupMore(wrap);
     if (SITE === 'hh') { putScanText(); putHhLoading(); }
@@ -2457,7 +2574,7 @@
   // 滚动加载：表格先放 60 行，滚到底部附近再接 60 行（只追加，不重画整表）；排序、计数、导出仍按全部数据
   const PAGE_ROWS = 60;
   let renderLimit = PAGE_ROWS, rlKey = '', moreObs = null;
-  const moreRow = total => total > renderLimit ? `<tr class="xtc-more"><td colspan="7">已显示 ${renderLimit} / ${total} 人，继续往下滚动自动加载…</td></tr>` : '';
+  const moreRow = total => total > renderLimit ? `<tr class="xtc-more"><td colspan="8">已显示 ${renderLimit} / ${total} 人，继续往下滚动自动加载…</td></tr>` : '';
   function setupMore(wrap) {
     if (moreObs) moreObs.disconnect();
     const more = wrap.querySelector('tr.xtc-more'); if (!more) return;
@@ -2465,7 +2582,7 @@
       if (!ents.some(e => e.isIntersecting)) return;
       const tbody = more.parentElement; if (!tbody) return;
       const start = renderLimit, next = shownRows.slice(start, start + PAGE_ROWS);
-      more.insertAdjacentHTML('beforebegin', next.map(rowHtml).join(''));
+      more.insertAdjacentHTML('beforebegin', next.map(rowHtml).join('')); if (SITE === 'hh') sinceEnqueue(next);
       renderLimit = start + next.length;
       if (renderLimit >= shownRows.length) { moreObs.disconnect(); more.remove(); }
       else more.firstElementChild.textContent = `已显示 ${renderLimit} / ${shownRows.length} 人，继续往下滚动自动加载…`;
@@ -2473,8 +2590,8 @@
     moreObs.observe(more);
   }
   function exportCsv() {
-    const head = ['达人', SITE === 'hh' ? 'UID' : '星图ID', '粉丝', 'MCN', '达人标签', '客户/推广产品（手动标签）', '30天涨粉', '播放中位数', '植入价', '定制价', '最低价类型', '最低价', `近30天${PN}单数`, '近30天投稿数', '月收入估算', 'CPM'];
-    const lines = [head].concat(flatRows(shownRows.length ? shownRows : authors).map(a => [a.nick, a.id, a.follower, (mcnCache[a.id] ?? a.mcn ?? ''), bigLabels[String(a.id)] || '', tagsOfAuthor(a.id).join('、'), a.fansInc30, a.vvMid, a.zhi, a.ding, a.low ? a.low[0] : '', a.low ? a.low[1] : '', a.orders < 0 ? '查询中' : a.orders, a.posts30 + (a.postsCapped ? '+' : ''), a.orders < 0 ? '查询中' : a.income, a.cpm.toFixed(1)]));
+    const head = ['达人', SITE === 'hh' ? 'UID' : '星图ID', '经营时间', '最早投稿', '粉丝', 'MCN', '达人标签', '客户/推广产品（手动标签）', '30天涨粉', '播放中位数', '植入价', '定制价', '最低价类型', '最低价', `近30天${PN}单数`, '近30天投稿数', '月收入估算', 'CPM'];
+    const lines = [head].concat(flatRows(shownRows.length ? shownRows : authors).map(a => [a.nick, a.id, (sinceCache[String(a.id)] || {}).t ? sinceFmt(sinceCache[String(a.id)].t) : '', (sinceCache[String(a.id)] || {}).t ? ymd(sinceCache[String(a.id)].t) : '', a.follower, (mcnCache[a.id] ?? a.mcn ?? ''), bigLabels[String(a.id)] || '', tagsOfAuthor(a.id).join('、'), a.fansInc30, a.vvMid, a.zhi, a.ding, a.low ? a.low[0] : '', a.low ? a.low[1] : '', a.orders < 0 ? '查询中' : a.orders, a.posts30 + (a.postsCapped ? '+' : ''), a.orders < 0 ? '查询中' : a.income, a.cpm.toFixed(1)]));
     const cell = v => { let t = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };   // 防 Excel 把昵称当公式
     const csv = '﻿' + lines.map(r => r.map(cell).join(',')).join('\n');
     const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); el.download = `${SITE === 'hh' ? '花火UP主' : '星图达人'}_${new Date().toISOString().slice(0, 10)}.csv`; el.click(); setTimeout(() => URL.revokeObjectURL(el.href), 5000);
