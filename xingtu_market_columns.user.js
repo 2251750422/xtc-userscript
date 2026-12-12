@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.43
+// @version      3.44
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -165,7 +165,7 @@
   document.addEventListener('click', e => {
     if (!e.target || e.target.id !== 'xtc-scan-more') return;
     const sk = view && scanKey(view.fk); if (!sk) return;
-    if (scanMoreLeft > 30 && !confirm(`完整扫描还要扫约 ${scanMoreLeft} 页，大约消耗 ${scanMoreLeft} 次星图搜索次数（用完会自动切换账号）。
+    if (scanMoreLeft > 30 && !confirm(`完整扫描还要扫约 ${scanMoreLeft} 页，大约消耗 ${scanMoreLeft} 次${PN}搜索次数（用完会自动切换账号）。
 
 确定开始吗？`)) return;
     scanLimit.set(sk, Infinity); fullScan.add(sk); fsSaved[sk] = Date.now(); saveFs(); failed.set(sk, 0); fillErr = ''; lastFk = null; scanMore = false; schedule();
@@ -197,12 +197,13 @@
   let pcVer = 0, rowIdx = null, rowIdxVer = -1;   // 行索引：id → 行对象。pageCache 有变化就把 pcVer 加 1，下次查找时重建（以前每次悬停都把整个缓存摊平再找）
   const findRow = id => { if (!rowIdx || rowIdxVer !== pcVer) { rowIdx = new Map(); for (const l of pageCache.values()) for (const a of l) rowIdx.set(String(a.id), a); rowIdxVer = pcVer; } return rowIdx.get(String(id)); };
   function putPage(k, list) { pageCache.set(k, list); pageTs.set(k, Date.now()); pcVer++; try { hhCacheSync.dirty(); } catch (e) {} }
+  // v3.44：以前每抓一页都把计时器清零重计 8 秒，连续扫描（尤其完整扫描）期间一页都不落盘，刷新就全丢。改成最多 3 秒写一次，离开/刷新页面时立即写
   function savePageCache() {
-    clearTimeout(pcTimer);
-    pcTimer = setTimeout(flushPageCache, 8000);
+    if (pcTimer) return;
+    pcTimer = setTimeout(flushPageCache, 3000);
   }
   function flushPageCache() {
-    clearTimeout(pcTimer);
+    clearTimeout(pcTimer); pcTimer = null;
     if (!pcLoaded || pcLoadFail) { if (!pcLoaded) savePageCache(); return; }   // 还没读完就等读完；读失败就不写（不然会用只有本次新页的缓存覆盖整份 30 天数据）
     (() => {
       const cur = view ? scanKey(view.fk) + '#' : '\u0000';
@@ -217,6 +218,8 @@
     if (c && c.totals) for (const [k, v] of c.totals) if (!totals.has(k)) totals.set(k, v);
     try { localStorage.removeItem('xtcols_pagecache_v1'); } catch (e) {}
   }).catch(() => { pcLoadFail = true; }).finally(() => { pcLoaded = true; schedule(); });
+  const flushNow = () => { if (pcTimer) flushPageCache(); };
+  PW.addEventListener('pagehide', flushNow); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushNow(); });
   // 某组条件下已扫页的最早抓取日期（显示「数据日期」用）
   function groupDate(sk, upto) { let t = Infinity; for (let n = 1; n <= upto; n++) { const ts = pageTs.get(sk + '#' + n); if (ts && ts < t) t = ts; } return t; }
   function clearGroup(sk) {
@@ -737,7 +740,7 @@
     const seen = new Set(); const good = []; let n = 1, missing = null, scanned = 0;
     for (; n <= lastPage; n++) {
       const list = pageCache.get(fk + '#' + n);
-      if (!list && fsRestored.has(fk) && n > 1) { fsRestored.delete(fk); fullScan.delete(fk); scanLimit.delete(fk); delete fsSaved[fk]; saveFs(); return buildView(); }   // 以前的完整扫描缓存已过期/被清：不悄悄重扫，等你再点「完整扫描」
+      if (!list && fsRestored.has(fk) && n > 1 && !(Date.now() - (fsSaved[fk] || 0) < 864e5)) { fsRestored.delete(fk); fullScan.delete(fk); scanLimit.delete(fk); delete fsSaved[fk]; saveFs(); return buildView(); }   // 以前的完整扫描缓存已过期/被清：不悄悄重扫，等你再点「完整扫描」；24 小时内点的（多半是扫到一半刷新了）就接着扫完
       if (!list) { if (n > max) break; missing = n; break; }   // 超过扫描上限且本地没有：停（不去抓）；上限内没有：去抓
       scanned = n;
       for (const a of list) { if (SITE === 'hh') hhSyncOrd(a); if ((a.orders > 0 || (SITE === 'hh' && a.orders < 0)) && !isBlocked(a) && !seen.has(a.id)) { seen.add(a.id); good.push(a); } }
