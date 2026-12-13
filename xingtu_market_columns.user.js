@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.47
+// @version      3.48
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -60,7 +60,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.47';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.48';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -2599,6 +2599,7 @@
     rescanSk = bv.sk && bv.done && isFinite(gd) && !quotaHit && !bv.composite ? bv.sk : '';
     if (scanText && isFinite(gd)) { const d = new Date(gd + 8 * 3600e3).toISOString().slice(0, 10); if (d !== bjDay()) scanText = scanText.replace(/）$/, `，数据日期 ${d.slice(5, 7)}/${d.slice(8)}）`); }
     putScanText();
+    if (SITE === 'xt' && view && view.fk && view.fk !== 'unknown') { const lv = JSON.stringify({ fk: view.fk, limit: view.limit || 20, scan: scanText || '', total: totals.has(view.fk) ? totals.get(view.fk) : null }); if (lv !== render0.lv) { render0.lv = lv; lsSet('xtcols_lastview_v1', lv); } }   // v3.48：未登录时按这个条件、用同样的算法显示
     if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir);
     const flat = rows.slice();
     if (mergeMx) { const gr = groupMatrix(rows); rows.length = 0; rows.push(...gr); if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir); }
@@ -2983,6 +2984,7 @@
     const md = t => { const d = new Date(t + 8 * 3600e3).toISOString(); return d.slice(5, 7) + '/' + d.slice(8, 10); };
     const label = fk => {
       if (fk === '__fav') return '★ 我的收藏';
+      if (fk === '__last') return '上次登录时的条件：' + label(last.fk);
       let b = {}; try { b = JSON.parse(fk.endsWith('|exp') ? fk.slice(0, -4) : fk); } catch (e) {}
       const out = [], sp = b.search_param || {}; if (sp.keyword) out.push(`搜「${sp.keyword}」`);
       const f = {}; for (const x of b.attribute_filter || []) if (x && x.field) f[x.field.field_name] = x.field_value;
@@ -2993,7 +2995,17 @@
       const other = Object.keys(f).filter(k => !known.has(k)).length; if (other) out.push(`其他 ${other} 项`);
       return out.length ? out.join(' · ') : '未设筛选条件';
     };
-    let shell = null, groups = [], cur = '', limit = 300;
+    let shell = null, groups = [], cur = '', limit = 300, last = null;
+    const chipsOf = fk => {
+      let b = {}; try { b = JSON.parse(fk.endsWith('|exp') ? fk.slice(0, -4) : fk); } catch (e) {}
+      const f = {}; for (const x of b.attribute_filter || []) if (x && x.field) f[x.field.field_name] = x.field_value;
+      const w = n => { n = +n; return n >= 1e4 ? (n / 1e4) + 'w' : String(n); };
+      const rg = (lo, hi) => lo != null && hi != null ? `${w(lo)}-${w(hi)}` : lo != null ? `${w(lo)}以上` : `${w(hi)}以下`;
+      const out = [], sp = b.search_param || {}; if (sp.keyword) out.push('搜索：' + sp.keyword);
+      if (f.follower__ge != null || f.follower__le != null) out.push('粉丝数量：' + rg(f.follower__ge, f.follower__le));
+      if (f.price_by_video_type__ge != null || f.price_by_video_type__le != null) out.push('达人报价：植入视频 ' + rg(f.price_by_video_type__ge, f.price_by_video_type__le));
+      return out;
+    };
     const build = () => {
       const g = new Map();
       for (const [k, l] of pageCache) { const fk = k.slice(0, k.lastIndexOf('#')); let x = g.get(fk); if (!x) g.set(fk, x = { fk, rows: new Map(), ts: 0, t0: Infinity }); const ts = pageTs.get(k) || 0; x.ts = Math.max(x.ts, ts); x.t0 = Math.min(x.t0, ts); for (const a of l) if (!x.rows.has(String(a.id))) x.rows.set(String(a.id), a); }
@@ -3001,22 +3013,33 @@
       const fav = { fk: '__fav', rows: new Map(), ts: 0, t0: Infinity };   // 收藏分散在各组里：汇总成一组放最前面
       for (const x of groups) for (const [id, r] of x.rows) if (favs[id] && !fav.rows.has(id)) { fav.rows.set(id, r); fav.ts = Math.max(fav.ts, x.ts); fav.t0 = Math.min(fav.t0, x.t0); }
       if (fav.rows.size) groups.unshift(fav);
+      try { last = JSON.parse(localStorage.getItem('xtcols_lastview_v1') || 'null'); } catch (e) { last = null; }
+      if (last && last.fk) groups.unshift({ fk: '__last', rows: new Map([[0, 0]]), ts: 0, t0: Infinity });
       if (!groups.some(x => x.fk === cur)) cur = groups[0] ? (groups[0].fk === '__fav' && groups[1] ? groups[1].fk : groups[0].fk) : '';
     };
     const draw = () => {
       const wrap = shell && shell.querySelector('#xtc-wrap'); if (!wrap) return;
       const x = groups.find(g => g.fk === cur);
-      let rows = x ? [...x.rows.values()].filter(a => !isBlocked(a) && (!hideZero || a.orders > 0 || cur === '__fav')) : [];
+      let bvL = null;
+      if (cur === '__last') { if (!reqTpl.has(last.fk)) { try { reqTpl.set(last.fk, { url: '', headers: {}, body: JSON.parse(last.fk) }); } catch (e) {} } view = { fk: last.fk, page: 1, limit: last.limit || 20 }; bvL = buildView(); }
+      let rows = bvL ? bvL.rows.slice() : x && cur !== '__last' ? [...x.rows.values()].filter(a => !isBlocked(a) && (!hideZero || a.orders > 0 || cur === '__fav')) : [];
       if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir);
       if (mergeMx) { rows = groupMatrix(rows); if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir); }
-      shownRows = rows; authors = x ? [...x.rows.values()] : [];   // 右键菜单、悬浮卡片按 authors 找达人
-      const opts = groups.map((g, i) => `<option value="${i}"${g.fk === cur ? ' selected' : ''}>${esc(label(g.fk))}（${g.rows.size} 人，${md(g.t0)}${md(g.t0) !== md(g.ts) ? '~' + md(g.ts) : ''} 抓取）</option>`).join('');
-      wrap.innerHTML = `<div id="xtc-bar">
+      shownRows = rows; authors = bvL ? bvL.rows.slice() : x ? [...x.rows.values()] : [];   // 右键菜单、悬浮卡片按 authors 找达人
+      const opts = groups.map((g, i) => `<option value="${i}"${g.fk === cur ? ' selected' : ''}>${esc(label(g.fk))}${g.fk === '__last' ? '' : `（${g.rows.size} 人，${md(g.t0)}${md(g.t0) !== md(g.ts) ? '~' + md(g.ts) : ''} 抓取）`}</option>`).join('');
+      let scanL = '';   // 和登录时那行红字同一个公式（离线不会去扫，没扫完就写「已扫描」）
+      if (bvL) { scanL = `（${bvL.done ? '扫描完成' : '已扫描'}${Math.max(bvL.scanned, bvL.done ? 0 : 1)}/${bvL.scanMax}页，有${bvL.good}个符合条件的达人）`;
+        if (bvL.composite) scanL = scanL.replace('（', `（已拼接${bvL.composite.subs.length}个扫过的报价区间；`);
+        const gd = bvL.composite ? bvL.dataTs : bvL.sk && bvL.scanned ? groupDate(bvL.sk, bvL.scanned) : Infinity;
+        if (isFinite(gd)) scanL = scanL.replace(/）$/, `，数据日期 ${md(gd)}）`); }
+      const chips = cur === '__last' ? chipsOf(last.fk) : [];
+      const head = cur === '__last' ? `<div class="nfh">${last.total != null ? `找到 <b>${num(last.total)}</b> 个达人` : ''}<span class="nst">${esc(scanL)}</span></div>${chips.length ? `<div class="nfc"><span class="lb">已选条件</span>${chips.map(c => `<span class="ch">${esc(c)}</span>`).join('')}</div>` : ''}` : '';
+      wrap.innerHTML = head + `<div id="xtc-bar">
           ${groups.length ? `<select id="xtc-nl-g" style="max-width:560px;height:32px">${opts}</select>` : ''}
           <label><input type="checkbox" id="xtc-zero" ${hideZero ? 'checked' : ''}> 隐藏近30天 0 单</label>
           <button id="xtc-csv">导出 CSV</button>${Object.keys(blocked).length ? `<button>已屏蔽 ${Object.keys(blocked).length} 人</button>` : ''}
           <label title="名字开头相同、同 MCN/同头像/同报价的账号合并成一行"><input type="checkbox" id="xtc-mx" ${mergeMx ? 'checked' : ''}> 合并矩阵号</label>
-          <span class="sum">未登录，显示之前扫过的列表${x ? `（${md(x.t0)} 抓取）` : ''}</span>
+          <span class="sum">未登录，显示的是本机缓存${x && cur !== '__last' ? `（${md(x.t0)} 抓取）` : ''}</span>
         </div><table id="xtc-table"><thead><tr>${COLS.map(c => `<th data-k="${c.k}" class="${c.nosort ? 'nosort' : ''}">${c.t}${sortKey === c.k ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead>
         <tbody>${rows.length ? rows.slice(0, limit).map(rowHtml).join('').replace(/悬停名字后加载/g, '—') + (rows.length > limit ? `<tr><td colspan="8" style="text-align:center"><button id="xtc-nl-more">再显示 300 位（共 ${rows.length}）</button></td></tr>` : '') : `<tr><td colspan="8" class="xtc-sub">${groups.length ? '这组条件下没有近30天有单的达人' : '本机还没有扫描过的星图数据（登录后在短视频广场搜一次，会自动保存 30 天）'}</td></tr>`}</tbody></table>`;
     };
@@ -3029,7 +3052,7 @@
         #xtc-nl .nv{display:flex;gap:30px;font-size:15px}#xtc-nl .nv span{position:relative}#xtc-nl .nv .on{color:#fe2c55;font-weight:600}#xtc-nl .nv .on:after{content:"";position:absolute;left:50%;bottom:-10px;width:20px;height:3px;margin-left:-10px;border-radius:2px;background:#fe2c55}
         #xtc-nl .sp{flex:1}#xtc-nl .nl{display:flex;align-items:center;gap:10px;font-size:14px;color:#86909c}#xtc-nl .av{width:32px;height:32px;border-radius:50%;background:#e5e6eb;display:inline-block}
         #xtc-nl .lg{margin-left:6px;padding:5px 16px;border:1px solid #fe2c55;border-radius:4px;background:#fff;color:#fe2c55;cursor:pointer;font-size:14px}
-        #xtc-nl .bd{padding:16px 24px}#xtc-nl .tb{font-size:16px;font-weight:600;margin:4px 0 12px}`;
+        #xtc-nl .bd{padding:16px 24px}#xtc-nl .nfh{background:#fff;padding:18px 24px 6px;border-radius:8px 8px 0 0;font-size:16px}#xtc-nl .nfh b{font-size:17px}#xtc-nl .nst{margin-left:16px;color:#fe2c55;font-size:15px}#xtc-nl .nfc{background:#fff;padding:10px 24px 18px;margin-bottom:12px;border-radius:0 0 8px 8px;display:flex;gap:12px;align-items:center;font-size:14px}#xtc-nl .nfc .lb{color:#86909c;margin-right:8px}#xtc-nl .nfc .ch{background:#f2f3f5;padding:6px 14px;border-radius:4px;color:#1d2129}#xtc-nl .tb{font-size:16px;font-weight:600;margin:4px 0 12px}`;
       document.head.appendChild(st);
       shell = document.createElement('div'); shell.id = 'xtc-nl';
       shell.innerHTML = `<div class="nh"><span class="lo">巨量星图</span><div class="nv"><span>首页</span><span>我的星图 ▾</span><span>找灵感 ▾</span><span class="on">找达人 ▾</span><span>找活动 ▾</span><span>助投放 ▾</span><span>小星AI</span></div><span class="sp"></span><span class="nl"><span class="av"></span>未登录<button class="lg">登录</button></span></div>
