@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.45
+// @version      3.46
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -60,7 +60,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.45';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.46';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -2970,6 +2970,84 @@
     if (!wrap || sig(list) !== lastSig) schedule();   // 原生列表换人了（筛选/翻页/缓存）就重画
     else { if (scanText && !document.getElementById('xtc-scan')) putScanText(); if (SITE === 'hh' && (!!hhQueue.length !== !!document.getElementById('xtc-hhld') || (MOB || SITE === 'hh') && !!(hhQueue.length || hhStop || hhJob.other()) !== !!document.getElementById('xtc-mhh'))) putHhLoading(); }
   });
+  // ---------- 星图未登录时看之前的列表（v3.46）：星图没登录会跳回首页、搜索接口也不给数据。插件在页面上显示本机缓存的列表（和登录时同样的表格），右上角显示「未登录」 ----------
+  // 不改星图的登录状态：数据全部是本机近 30 天扫过的缓存，工具栏标出抓取日期
+  if (SITE === 'xt') (() => {
+    const SKIP = 'xtcols_nl_skip', MARKET = '/ad/creator/market';
+    const want = async () => {
+      if (sessionStorage.getItem(SKIP)) return false;
+      const p = location.pathname, ru = new URLSearchParams(location.search).get('redirect_uri') || '';
+      if (!(p === '/' || p === '') || (ru && !ru.startsWith(MARKET))) return false;   // 只在首页（含从广场被跳回首页）接管
+      try { const r = await F.call(PW, '/u/api/user/info', { credentials: 'include', cache: 'no-store' }); const j = await r.json(); return !!j && j.code === 11001; } catch (e) { return false; }   // 星图确认「用户未登录」才显示
+    };
+    const md = t => { const d = new Date(t + 8 * 3600e3).toISOString(); return d.slice(5, 7) + '/' + d.slice(8, 10); };
+    const label = fk => {
+      let b = {}; try { b = JSON.parse(fk.endsWith('|exp') ? fk.slice(0, -4) : fk); } catch (e) {}
+      const out = [], sp = b.search_param || {}; if (sp.keyword) out.push(`搜「${sp.keyword}」`);
+      const f = {}; for (const x of b.attribute_filter || []) if (x && x.field) f[x.field.field_name] = x.field_value;
+      const w = n => { n = +n; return n >= 1e4 ? (n / 1e4).toFixed(n % 1e4 ? 1 : 0).replace(/\.0$/, '') + '万' : String(n); };
+      const rg = (lo, hi, name) => { if (lo == null && hi == null) return; out.push(name + (lo != null && hi != null ? `${w(lo)}–${w(hi)}` : lo != null ? `${w(lo)}以上` : `${w(hi)}以下`)); };
+      rg(f.follower__ge, f.follower__le, '粉丝 '); rg(f.price_by_video_type__ge, f.price_by_video_type__le, '报价 ¥');
+      const known = new Set(['follower__ge', 'follower__le', 'price_by_video_type__ge', 'price_by_video_type__le', EXP_FIELD]);
+      const other = Object.keys(f).filter(k => !known.has(k)).length; if (other) out.push(`其他 ${other} 项`);
+      return out.length ? out.join(' · ') : '未设筛选条件';
+    };
+    let shell = null, groups = [], cur = '', limit = 300;
+    const build = () => {
+      const g = new Map();
+      for (const [k, l] of pageCache) { const fk = k.slice(0, k.lastIndexOf('#')); let x = g.get(fk); if (!x) g.set(fk, x = { fk, rows: new Map(), ts: 0, t0: Infinity }); const ts = pageTs.get(k) || 0; x.ts = Math.max(x.ts, ts); x.t0 = Math.min(x.t0, ts); for (const a of l) if (!x.rows.has(String(a.id))) x.rows.set(String(a.id), a); }
+      groups = [...g.values()].filter(x => x.rows.size).sort((a, b) => b.ts - a.ts);
+      if (!groups.some(x => x.fk === cur)) cur = groups[0] ? groups[0].fk : '';
+    };
+    const draw = () => {
+      const wrap = shell && shell.querySelector('#xtc-wrap'); if (!wrap) return;
+      const x = groups.find(g => g.fk === cur);
+      let rows = x ? [...x.rows.values()].filter(a => !isBlocked(a) && (!hideZero || a.orders > 0)) : [];
+      if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir);
+      if (mergeMx) { rows = groupMatrix(rows); if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir); }
+      shownRows = rows;
+      const opts = groups.map((g, i) => `<option value="${i}"${g.fk === cur ? ' selected' : ''}>${esc(label(g.fk))}（${g.rows.size} 人，${md(g.t0)}${md(g.t0) !== md(g.ts) ? '~' + md(g.ts) : ''} 抓取）</option>`).join('');
+      wrap.innerHTML = `<div id="xtc-bar">
+          ${groups.length ? `<select id="xtc-nl-g" style="max-width:560px;height:32px">${opts}</select>` : ''}
+          <label><input type="checkbox" id="xtc-zero" ${hideZero ? 'checked' : ''}> 隐藏近30天 0 单</label>
+          <button id="xtc-csv">导出 CSV</button>${Object.keys(blocked).length ? `<button>已屏蔽 ${Object.keys(blocked).length} 人</button>` : ''}
+          <label title="名字开头相同、同 MCN/同头像/同报价的账号合并成一行"><input type="checkbox" id="xtc-mx" ${mergeMx ? 'checked' : ''}> 合并矩阵号</label>
+          <span class="sum">未登录，显示之前扫过的列表${x ? `（${md(x.t0)} 抓取）` : ''}</span>
+        </div><table id="xtc-table"><thead><tr>${COLS.map(c => `<th data-k="${c.k}" class="${c.nosort ? 'nosort' : ''}">${c.t}${sortKey === c.k ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead>
+        <tbody>${rows.length ? rows.slice(0, limit).map(rowHtml).join('').replace(/悬停名字后加载/g, '—') + (rows.length > limit ? `<tr><td colspan="8" style="text-align:center"><button id="xtc-nl-more">再显示 300 位（共 ${rows.length}）</button></td></tr>` : '') : `<tr><td colspan="8" class="xtc-sub">${groups.length ? '这组条件下没有近30天有单的达人' : '本机还没有扫描过的星图数据（登录后在短视频广场搜一次，会自动保存 30 天）'}</td></tr>`}</tbody></table>`;
+    };
+    const show = async () => {
+      await pcReady; build();
+      if (!document.getElementById('xtc-style')) { const s = document.createElement('style'); s.id = 'xtc-style'; s.textContent = css; document.head.appendChild(s); }
+      const st = document.createElement('style'); st.textContent = `#xtc-nl{position:fixed;inset:0;z-index:2147483600;background:#f6f7f9;overflow:auto;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1d2129}
+        #xtc-nl .nh{position:sticky;top:0;z-index:20;height:64px;display:flex;align-items:center;background:#fff;padding:0 24px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+        #xtc-nl .lo{font-size:22px;font-weight:700;margin-right:32px;letter-spacing:1px}
+        #xtc-nl .nv{display:flex;gap:30px;font-size:15px}#xtc-nl .nv span{position:relative}#xtc-nl .nv .on{color:#fe2c55;font-weight:600}#xtc-nl .nv .on:after{content:"";position:absolute;left:50%;bottom:-10px;width:20px;height:3px;margin-left:-10px;border-radius:2px;background:#fe2c55}
+        #xtc-nl .sp{flex:1}#xtc-nl .nl{display:flex;align-items:center;gap:10px;font-size:14px;color:#86909c}#xtc-nl .av{width:32px;height:32px;border-radius:50%;background:#e5e6eb;display:inline-block}
+        #xtc-nl .lg{margin-left:6px;padding:5px 16px;border:1px solid #fe2c55;border-radius:4px;background:#fff;color:#fe2c55;cursor:pointer;font-size:14px}
+        #xtc-nl .bd{padding:16px 24px}#xtc-nl .tb{font-size:16px;font-weight:600;margin:4px 0 12px}`;
+      document.head.appendChild(st);
+      shell = document.createElement('div'); shell.id = 'xtc-nl';
+      shell.innerHTML = `<div class="nh"><span class="lo">巨量星图</span><div class="nv"><span>首页</span><span>我的星图 ▾</span><span>找灵感 ▾</span><span class="on">找达人 ▾</span><span>找活动 ▾</span><span>助投放 ▾</span><span>小星AI</span></div><span class="sp"></span><span class="nl"><span class="av"></span>未登录<button class="lg">登录</button></span></div>
+        <div class="bd"><div class="tb">短视频广场</div><div id="xtc-wrap"></div></div>`;
+      document.body.appendChild(shell);
+      draw();
+      shell.addEventListener('change', e => { const t = e.target;
+        if (t.id === 'xtc-nl-g') { cur = (groups[+t.value] || {}).fk || ''; limit = 300; draw(); }
+        else if (t.id === 'xtc-zero') { hideZero = t.checked; localStorage.setItem('xtcols_show_zero', hideZero ? '0' : '1'); draw(); }
+        else if (t.id === 'xtc-mx') { mergeMx = t.checked; localStorage.setItem('xtcols_merge_mx', mergeMx ? '1' : '0'); draw(); } });
+      shell.addEventListener('click', e => { const t = e.target;
+        if (t.classList.contains('lg')) { sessionStorage.setItem(SKIP, '1'); shell.remove(); shell = null; }   // 点「登录」露出星图原来的登录入口
+        else if (t.id === 'xtc-csv') exportCsv();
+        else if (t.id === 'xtc-nl-more') { limit += 300; draw(); }
+        else if (t.closest && t.closest('tr.xtc-mx')) { const id = t.closest('tr.xtc-mx').dataset.gid; if (mxOpen.has(id)) mxOpen.delete(id); else mxOpen.add(id); draw(); }
+        else { const th = t.closest && t.closest('#xtc-table th[data-k]'); if (th && !th.classList.contains('nosort')) { const k = th.dataset.k; if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = -1; } draw(); } } });
+      lsLive('xtcols_blocked_v1', () => blocked, draw);
+    };
+    let going = false, lastU = '';
+    const go = async () => { if (shell || going) return; going = true; try { if (await want()) await show(); } finally { going = false; } };
+    setInterval(() => { if (location.href !== lastU) { lastU = location.href; if (document.body) go(); } }, 1000);   // 打开广场网址时星图是加载后才跳回首页的，跟着网址变化检查
+  })();
   const start = () => obs.observe(document.documentElement, { childList: true, subtree: true });
   if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start);
 })();
