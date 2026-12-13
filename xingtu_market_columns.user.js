@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.46
+// @version      3.47
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -60,7 +60,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.46';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.47';
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -2982,6 +2982,7 @@
     };
     const md = t => { const d = new Date(t + 8 * 3600e3).toISOString(); return d.slice(5, 7) + '/' + d.slice(8, 10); };
     const label = fk => {
+      if (fk === '__fav') return '★ 我的收藏';
       let b = {}; try { b = JSON.parse(fk.endsWith('|exp') ? fk.slice(0, -4) : fk); } catch (e) {}
       const out = [], sp = b.search_param || {}; if (sp.keyword) out.push(`搜「${sp.keyword}」`);
       const f = {}; for (const x of b.attribute_filter || []) if (x && x.field) f[x.field.field_name] = x.field_value;
@@ -2997,15 +2998,18 @@
       const g = new Map();
       for (const [k, l] of pageCache) { const fk = k.slice(0, k.lastIndexOf('#')); let x = g.get(fk); if (!x) g.set(fk, x = { fk, rows: new Map(), ts: 0, t0: Infinity }); const ts = pageTs.get(k) || 0; x.ts = Math.max(x.ts, ts); x.t0 = Math.min(x.t0, ts); for (const a of l) if (!x.rows.has(String(a.id))) x.rows.set(String(a.id), a); }
       groups = [...g.values()].filter(x => x.rows.size).sort((a, b) => b.ts - a.ts);
-      if (!groups.some(x => x.fk === cur)) cur = groups[0] ? groups[0].fk : '';
+      const fav = { fk: '__fav', rows: new Map(), ts: 0, t0: Infinity };   // 收藏分散在各组里：汇总成一组放最前面
+      for (const x of groups) for (const [id, r] of x.rows) if (favs[id] && !fav.rows.has(id)) { fav.rows.set(id, r); fav.ts = Math.max(fav.ts, x.ts); fav.t0 = Math.min(fav.t0, x.t0); }
+      if (fav.rows.size) groups.unshift(fav);
+      if (!groups.some(x => x.fk === cur)) cur = groups[0] ? (groups[0].fk === '__fav' && groups[1] ? groups[1].fk : groups[0].fk) : '';
     };
     const draw = () => {
       const wrap = shell && shell.querySelector('#xtc-wrap'); if (!wrap) return;
       const x = groups.find(g => g.fk === cur);
-      let rows = x ? [...x.rows.values()].filter(a => !isBlocked(a) && (!hideZero || a.orders > 0)) : [];
+      let rows = x ? [...x.rows.values()].filter(a => !isBlocked(a) && (!hideZero || a.orders > 0 || cur === '__fav')) : [];
       if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir);
       if (mergeMx) { rows = groupMatrix(rows); if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir); }
-      shownRows = rows;
+      shownRows = rows; authors = x ? [...x.rows.values()] : [];   // 右键菜单、悬浮卡片按 authors 找达人
       const opts = groups.map((g, i) => `<option value="${i}"${g.fk === cur ? ' selected' : ''}>${esc(label(g.fk))}（${g.rows.size} 人，${md(g.t0)}${md(g.t0) !== md(g.ts) ? '~' + md(g.ts) : ''} 抓取）</option>`).join('');
       wrap.innerHTML = `<div id="xtc-bar">
           ${groups.length ? `<select id="xtc-nl-g" style="max-width:560px;height:32px">${opts}</select>` : ''}
@@ -3019,7 +3023,7 @@
     const show = async () => {
       await pcReady; build();
       if (!document.getElementById('xtc-style')) { const s = document.createElement('style'); s.id = 'xtc-style'; s.textContent = css; document.head.appendChild(s); }
-      const st = document.createElement('style'); st.textContent = `#xtc-nl{position:fixed;inset:0;z-index:2147483600;background:#f6f7f9;overflow:auto;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1d2129}
+      const st = document.createElement('style'); st.textContent = `#xtc-nl{position:fixed;inset:0;z-index:90000;background:#f6f7f9;overflow:auto;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1d2129}
         #xtc-nl .nh{position:sticky;top:0;z-index:20;height:64px;display:flex;align-items:center;background:#fff;padding:0 24px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
         #xtc-nl .lo{font-size:22px;font-weight:700;margin-right:32px;letter-spacing:1px}
         #xtc-nl .nv{display:flex;gap:30px;font-size:15px}#xtc-nl .nv span{position:relative}#xtc-nl .nv .on{color:#fe2c55;font-weight:600}#xtc-nl .nv .on:after{content:"";position:absolute;left:50%;bottom:-10px;width:20px;height:3px;margin-left:-10px;border-radius:2px;background:#fe2c55}
