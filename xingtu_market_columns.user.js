@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.49
+// @version      3.50
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -2229,7 +2229,21 @@
   html:not(.xtc-mob) #xtc-table th:first-child,html:not(.xtc-mob) #xtc-table tbody td:first-child{width:1%;white-space:nowrap}
   html:not(.xtc-mob) #xtc-table th:not(:first-child){width:12.5%}
   html:not(.xtc-mob) #xtc-table .xtc-au .xtc-sub{max-width:460px;overflow:hidden;text-overflow:ellipsis}
-  .xtc-dyc{color:#0e8a63;cursor:copy;white-space:nowrap}.xtc-dyc i{font-style:normal;color:#8f959e}.xtc-dyc:hover{text-decoration:underline}
+  .xtc-dyc{color:#0e8a63;cursor:copy;white-space:nowrap}
+  #xtc-table .xtc-au .xtc-sub[data-uid]{cursor:help}
+  #xtc-dyp{position:fixed;z-index:99990;width:360px;max-height:80vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 10px 36px rgba(0,0,0,.22);font-size:13px;color:#1f2329;line-height:1.55}
+  #xtc-dyp .dyp-msg{padding:18px;color:#8f959e}
+  #xtc-dyp .dyp-cv{position:relative;height:132px;background:#4a5568 center/cover no-repeat;border-radius:14px 14px 0 0;padding:0}
+  #xtc-dyp .dyp-sh{position:absolute;inset:0;border-radius:14px 14px 0 0;background:linear-gradient(180deg,rgba(0,0,0,.05),rgba(0,0,0,.6))}
+  #xtc-dyp .dyp-av{position:absolute;left:14px;bottom:-26px;width:72px;height:72px;border-radius:50%;border:3px solid #fff;object-fit:cover;background:#ddd}
+  #xtc-dyp .dyp-nm{position:absolute;left:98px;right:12px;bottom:30px;color:#fff;font-size:17px;font-weight:700;text-shadow:0 1px 3px rgba(0,0,0,.6);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #xtc-dyp .dyp-live{font-size:11px;background:#fe2c55;border-radius:4px;padding:1px 5px;vertical-align:2px}
+  #xtc-dyp .dyp-id{position:absolute;left:98px;bottom:8px;color:rgba(255,255,255,.85);font-size:12px;cursor:copy}
+  #xtc-dyp .dyp-st{display:flex;gap:12px;padding:34px 14px 6px;white-space:nowrap}#xtc-dyp .dyp-st span{font-size:12px}#xtc-dyp .dyp-st b{font-size:15px;margin-right:2px}#xtc-dyp .dyp-st span{color:#8f959e}#xtc-dyp .dyp-st b{color:#1f2329}
+  #xtc-dyp .dyp-sg{padding:4px 14px;white-space:normal;word-break:break-all}#xtc-dyp .dyp-sg mark{background:#e6f7ef;color:#0e8a63;border-radius:3px;padding:0 2px}#xtc-dyp .dyp-none{color:#bbb}
+  #xtc-dyp .dyp-tg{display:flex;flex-wrap:wrap;gap:6px;padding:6px 14px}#xtc-dyp .dyp-tg span{background:#f2f3f5;border-radius:4px;padding:1px 7px;font-size:12px;color:#646a73}
+  #xtc-dyp .dyp-mx{display:flex;flex-direction:column;gap:5px;padding:6px 14px}#xtc-dyp .dyp-mx span{border:1px solid #e5e6eb;border-radius:8px;padding:4px 9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#xtc-dyp .dyp-mx i{font-style:normal;color:#8f959e;font-size:12px}
+  #xtc-dyp .dyp-ft{padding:6px 14px 12px}#xtc-dyp .dyp-ft a{color:#fe2c55;text-decoration:none;font-size:12px}.xtc-dyc i{font-style:normal;color:#8f959e}.xtc-dyc:hover{text-decoration:underline}
   html:not(.xtc-mob) #xtc-table .xtc-au .xtc-nick{display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
   #xtc-table td{padding:10px 8px;border-bottom:1px solid #f0f1f2;vertical-align:middle}
   #xtc-table tr:hover td{background:#fafbfc}
@@ -2431,6 +2445,50 @@
     e.preventDefault(); e.stopPropagation();
     navigator.clipboard.writeText(d.dataset.c || '').then(() => toast('已复制联系方式'), () => toast(d.dataset.c || ''));
   }, true);
+  // ---- 抖音主页卡片（v3.50）：电脑上鼠标停在第二行，弹出像抖音 App 个人主页的卡片（背景、头像、抖音号、获赞关注粉丝、完整简介、IP/地区、合集）
+  let dypEl = null, dypUid = '', dypShowT = 0, dypHideT = 0;
+  const dypHide = () => { clearTimeout(dypShowT); clearTimeout(dypHideT); dypHideT = setTimeout(() => { if (dypEl) dypEl.remove(); dypEl = null; dypUid = ''; }, 250); };
+  function dypHtml(uid, p, c) {
+    if (!p) return '<div class="dyp-msg">没查到这个号的抖音主页</div>';
+    const hl = new Set(c || []), lines = String(p.sig || '').split('\n');
+    const sig = lines.map(l => (t => t.length > 1 && [...hl].some(h => h && (h.includes(t.slice(0, 20)) || t.includes(h.slice(0, 12)))))(l.replace(/\s+/g, ' ').trim()) ? `<mark>${esc(l)}</mark>` : esc(l)).join('<br>');
+    const tags = [p.gender === 1 ? '♂' + (p.age ? ' ' + p.age + '岁' : '') : p.gender === 2 ? '♀' + (p.age ? ' ' + p.age + '岁' : '') : p.age ? p.age + '岁' : '', p.ip ? 'IP：' + p.ip : '', p.loc, p.verify].filter(Boolean);
+    const img = u => /^https:\/\/[\w.-]+\.(douyinpic|byteimg|bytedance|pstatp)\.com\//.test(u || '') ? esc(u) : '';
+    return `<div class="dyp-cv"${img(p.cover) ? ` style="background-image:url('${img(p.cover)}')"` : ''}><div class="dyp-sh"></div>
+        <img class="dyp-av" src="${img(p.av)}" referrerpolicy="no-referrer"><div class="dyp-nm">${esc(p.nick)}${p.live ? ' <span class="dyp-live">直播中</span>' : ''}</div>
+        ${p.dyid ? `<div class="dyp-id" data-c="${esc(p.dyid)}" title="点一下复制">抖音号：${esc(p.dyid)} ⧉</div>` : ''}</div>
+      <div class="dyp-st"><span><b>${W(p.fav)}</b>获赞</span><span><b>${W(p.fol)}</b>关注</span><span><b>${W(p.fans)}</b>粉丝</span><span><b>${W(p.works)}</b>作品</span></div>
+      ${sig ? `<div class="dyp-sg">${sig}</div>` : '<div class="dyp-sg dyp-none">（没写简介）</div>'}
+      ${tags.length ? `<div class="dyp-tg">${tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+      ${(p.mixes || []).length ? `<div class="dyp-mx">${p.mixes.map(m => `<span title="${esc(m.n)}">▤ ${esc(m.n)}${m.e ? ` <i>${m.e}集</i>` : ''}</span>`).join('')}</div>` : ''}
+      <div class="dyp-ft"><a href="https://www.douyin.com/user/${encodeURIComponent(p.sec || '')}" target="_blank" rel="noopener">打开抖音主页 ↗</a></div>`;
+  }
+  async function dypShow(sub) {
+    const uid = sub.dataset.uid; if (!uid) return;
+    clearTimeout(dypHideT);
+    if (!dypEl) { dypEl = document.createElement('div'); dypEl.id = 'xtc-dyp'; document.body.appendChild(dypEl); dypEl.onmouseenter = () => clearTimeout(dypHideT); dypEl.onmouseleave = dypHide;
+      dypEl.addEventListener('click', e => { const d = e.target.closest('.dyp-id'); if (!d) return; navigator.clipboard.writeText(d.dataset.c || '').then(() => toast('已复制抖音号'), () => {}); }); }
+    dypUid = uid;
+    const place = () => { if (!dypEl) return; const r = sub.getBoundingClientRect(), h = dypEl.offsetHeight || 420; dypEl.style.left = Math.min(innerWidth - 376, Math.max(8, r.left)) + 'px'; dypEl.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - 6 - h) : r.bottom + 6) + 'px'; };
+    dypEl.innerHTML = '<div class="dyp-msg">正在查抖音主页…</div>'; place();
+    for (let i = 0; i < 20; i++) {
+      let j; try { j = await (await PF.call(PW, 'http://127.0.0.1:17893/dyc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uids: [uid], full: 1 }), cache: 'no-store' })).json(); }
+      catch (e) { if (dypEl && dypUid === uid) { dypEl.innerHTML = '<div class="dyp-msg">连不上这台电脑上的收入视角中转（tools/xingtu/rt_relay.js）</div>'; place(); } return; }
+      if (!dypEl || dypUid !== uid) return;
+      if (j.prof && uid in j.prof) {
+        const c = (j.data || {})[uid] || [];
+        if (!dycMap[uid] || JSON.stringify(dycMap[uid][0]) !== JSON.stringify(c)) { dycMap[uid] = [c.slice(0, 3), Date.now()]; lsSet(DYC_K, JSON.stringify(dycMap)); schedule(); }
+        dypEl.innerHTML = dypHtml(uid, j.prof[uid], c); place(); return;
+      }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    if (dypEl && dypUid === uid) { dypEl.innerHTML = '<div class="dyp-msg">查得有点慢，稍后再悬停一次</div>'; place(); }
+  }
+  document.addEventListener('mouseover', e => {
+    if (MOB || SITE === 'hh') return; const sub = e.target && e.target.closest && e.target.closest('#xtc-table .xtc-au .xtc-sub[data-uid]'); if (!sub) return;
+    if (dypUid === sub.dataset.uid && dypEl) { clearTimeout(dypHideT); return; }
+    clearTimeout(dypShowT); dypShowT = setTimeout(() => dypShow(sub), 300); sub.onmouseleave = dypHide;
+  });
   function rowHtml(a) {
     if (a.isMx) return mxRowHtml(a);
     const home = SITE === 'hh' ? `https://huahuo.bilibili.com/#/upper/page/${a.id}` : `https://www.xingtu.cn/ad/creator/author-homepage/douyin-video/${a.id}`;
@@ -2442,7 +2500,7 @@
     const posts = a.posts30 + (a.postsCapped ? '+' : '');
     return `<tr data-id="${a.id}"${favs[String(a.id)] ? ' class="xtc-fav"' : ''}>
       <td><div class="xtc-au"><img src="${/^https:\/\//.test(a.avatar || '') ? esc(a.avatar) : ''}" loading="lazy"><div><a class="xtc-nick" data-id="${a.id}" href="${home}" target="_blank">${esc(a.nick)}</a><span class="xtc-mi"> <span class="xtc-dot">·</span> ${a.orders < 0 ? '月入查询中' : '月入¥' + Math.round(a.income)}</span>
-        <div class="xtc-sub">${W(a.follower)} 粉 · ${esc(a.tags)}${a.city ? ' · ' + esc(a.city) : ''}${dycHtml(a.uid)}</div></div>${bigHtml(String(a.id))}</div></td>
+        <div class="xtc-sub"${SITE !== 'hh' && a.uid ? ` data-uid="${esc(a.uid)}"` : ''}>${W(a.follower)} 粉 · ${esc(a.tags)}${a.city ? ' · ' + esc(a.city) : ''}${dycHtml(a.uid)}</div></div>${bigHtml(String(a.id))}</div></td>
       <td class="xtc-since" data-id="${a.id}">${sinceCell(String(a.id))}</td>
       <td>${mcn}</td>
       <td>${custHtml(a)}</td>
