@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.48
+// @version      3.49
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -2228,7 +2228,8 @@
      现在达人信息列只占内容宽度（太长的副标题省略），其余 7 列平分剩下的宽度 */
   html:not(.xtc-mob) #xtc-table th:first-child,html:not(.xtc-mob) #xtc-table tbody td:first-child{width:1%;white-space:nowrap}
   html:not(.xtc-mob) #xtc-table th:not(:first-child){width:12.5%}
-  html:not(.xtc-mob) #xtc-table .xtc-au .xtc-sub{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+  html:not(.xtc-mob) #xtc-table .xtc-au .xtc-sub{max-width:460px;overflow:hidden;text-overflow:ellipsis}
+  .xtc-dyc{color:#0e8a63;cursor:copy;white-space:nowrap}.xtc-dyc i{font-style:normal;color:#8f959e}.xtc-dyc:hover{text-decoration:underline}
   html:not(.xtc-mob) #xtc-table .xtc-au .xtc-nick{display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
   #xtc-table td{padding:10px 8px;border-bottom:1px solid #f0f1f2;vertical-align:middle}
   #xtc-table tr:hover td{background:#fafbfc}
@@ -2398,6 +2399,38 @@
       <td class="xtc-inc">${g.orders < 0 ? '<span class="xtc-sub">查询中…</span>' : Y(g.income)}<div class="xtc-sub">${g.orders >= 0 && g.pending ? `${ms.length - g.pending} 个号已知，${g.pending} 个查询中未计入` : ms.length + ' 个号合计'}</div></td><td><span class="xtc-sub">—</span></td></tr>`
       + ms.map(m => rowHtml(m).replace('<tr ', `<tr data-mem="${g.id}"${open ? '' : ' style="display:none"'} `)).join('');
   }
+  // ---- 抖音主页联系方式（v3.49）：星图 core_user_id = 抖音 user_id；本机中转（tools/xingtu/dyc.js）用已登录抖音的后台浏览器查主页简介 + 合集名，
+  // 挑出像联系方式的片段接在第二行后面。只在电脑上（直连 127.0.0.1:17893，星图页面没有 Gist 令牌拿不到隧道地址）；结果缓存 7 天
+  const DYC_K = 'xtcols_dyc_v1', DYC_TTL = 7 * 864e5;
+  let dycMap = {}; try { dycMap = JSON.parse(localStorage.getItem(DYC_K) || '{}') || {}; } catch (e) {}
+  const dycNeed = new Set(); let dycT = 0, dycRounds = 0, dycBusy = false;
+  function dycHtml(uid) {
+    if (SITE === 'hh' || MOB || !uid) return '';
+    const v = dycMap[uid];
+    if (!v || Date.now() - v[1] > DYC_TTL) { dycNeed.add(String(uid)); clearTimeout(dycT); dycT = setTimeout(dycAsk, 400); return ''; }
+    if (!v[0].length) return '';
+    const full = v[0].join('\n');
+    return ` · <span class="xtc-dyc" data-c="${esc(full)}" title="主页联系方式（点一下复制）：&#10;${esc(full)}">📇 ${esc(v[0][0])}${v[0].length > 1 ? ` <i>+${v[0].length - 1}</i>` : ''}</span>`;
+  }
+  async function dycAsk() {
+    if (dycBusy || !dycNeed.size) return; dycBusy = true;
+    const uids = [...dycNeed].slice(0, 80);
+    try {
+      const r = await PF.call(PW, 'http://127.0.0.1:17893/dyc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uids }), cache: 'no-store' });
+      const j = await r.json(); let got = 0;
+      for (const [u, c] of Object.entries(j.data || {})) { if (!/^\d{1,20}$/.test(u) || !Array.isArray(c)) continue; dycMap[u] = [c.map(x => String(x).slice(0, 60)).slice(0, 3), Date.now()]; dycNeed.delete(u); if (c.length) got++; }
+      const ks = Object.keys(dycMap); if (ks.length > 3000) ks.sort((a, b) => dycMap[a][1] - dycMap[b][1]).slice(0, ks.length - 3000).forEach(k => delete dycMap[k]);
+      lsSet(DYC_K, JSON.stringify(dycMap));
+      if (got) schedule();
+      if (j.pending > 0 && ++dycRounds < 60) { dycBusy = false; clearTimeout(dycT); dycT = setTimeout(dycAsk, 4000); return; }
+    } catch (e) { /* 中转没开：不显示，过 2 分钟再试 */ clearTimeout(dycT); dycT = setTimeout(dycAsk, 120000); }
+    dycRounds = 0; dycBusy = false;
+  }
+  document.addEventListener('click', e => {
+    const d = e.target.closest && e.target.closest('.xtc-dyc'); if (!d) return;
+    e.preventDefault(); e.stopPropagation();
+    navigator.clipboard.writeText(d.dataset.c || '').then(() => toast('已复制联系方式'), () => toast(d.dataset.c || ''));
+  }, true);
   function rowHtml(a) {
     if (a.isMx) return mxRowHtml(a);
     const home = SITE === 'hh' ? `https://huahuo.bilibili.com/#/upper/page/${a.id}` : `https://www.xingtu.cn/ad/creator/author-homepage/douyin-video/${a.id}`;
@@ -2409,7 +2442,7 @@
     const posts = a.posts30 + (a.postsCapped ? '+' : '');
     return `<tr data-id="${a.id}"${favs[String(a.id)] ? ' class="xtc-fav"' : ''}>
       <td><div class="xtc-au"><img src="${/^https:\/\//.test(a.avatar || '') ? esc(a.avatar) : ''}" loading="lazy"><div><a class="xtc-nick" data-id="${a.id}" href="${home}" target="_blank">${esc(a.nick)}</a><span class="xtc-mi"> <span class="xtc-dot">·</span> ${a.orders < 0 ? '月入查询中' : '月入¥' + Math.round(a.income)}</span>
-        <div class="xtc-sub">${W(a.follower)} 粉 · ${esc(a.tags)}${a.city ? ' · ' + esc(a.city) : ''}</div></div>${bigHtml(String(a.id))}</div></td>
+        <div class="xtc-sub">${W(a.follower)} 粉 · ${esc(a.tags)}${a.city ? ' · ' + esc(a.city) : ''}${dycHtml(a.uid)}</div></div>${bigHtml(String(a.id))}</div></td>
       <td class="xtc-since" data-id="${a.id}">${sinceCell(String(a.id))}</td>
       <td>${mcn}</td>
       <td>${custHtml(a)}</td>
