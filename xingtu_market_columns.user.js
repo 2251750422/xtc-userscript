@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.50
+// @version      3.51
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -2432,8 +2432,9 @@
     try {
       const r = await PF.call(PW, 'http://127.0.0.1:17893/dyc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uids }), cache: 'no-store' });
       const j = await r.json(); let got = 0;
+      if (j.rv && dycMap.__rv !== j.rv) { dycMap = { __rv: j.rv }; got++; }   // 中转的识别规则改了（dyc.js RULE_V）：丢掉旧结果，重画时眼前的达人重新问（只问看得到的）
       for (const [u, c] of Object.entries(j.data || {})) { if (!/^\d{1,20}$/.test(u) || !Array.isArray(c)) continue; dycMap[u] = [c.map(x => String(x).slice(0, 60)).slice(0, 3), Date.now()]; dycNeed.delete(u); if (c.length) got++; }
-      const ks = Object.keys(dycMap); if (ks.length > 3000) ks.sort((a, b) => dycMap[a][1] - dycMap[b][1]).slice(0, ks.length - 3000).forEach(k => delete dycMap[k]);
+      const ks = Object.keys(dycMap).filter(k => k !== '__rv'); if (ks.length > 3000) ks.sort((a, b) => dycMap[a][1] - dycMap[b][1]).slice(0, ks.length - 3000).forEach(k => delete dycMap[k]);
       lsSet(DYC_K, JSON.stringify(dycMap));
       if (got) schedule();
       if (j.pending > 0 && ++dycRounds < 60) { dycBusy = false; clearTimeout(dycT); dycT = setTimeout(dycAsk, 4000); return; }
