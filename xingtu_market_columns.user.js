@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.51
+// @version      3.52
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -13,24 +13,19 @@
 (function () {
   'use strict';
   // v3.43：退回 @grant none（直接跑在网页里）。v3.36~3.42 用过 GM 沙箱，手机 Firefox 上沙箱里的脚本改不了网页的请求函数、读不到 Vue 数据，整个插件失效。
-  // 下面的 GM 封装保留：没有 GM 接口时自动走 localStorage + 网页 fetch（也就是现在的情况）；PW 就是网页 window
+  // @grant none 下没有 GM_* 接口（GM 沙箱版的封装 v3.52 已删）：存储走 localStorage，请求走网页自己的 fetch；PW 就是网页 window
   const PW = typeof unsafeWindow !== 'undefined' && unsafeWindow ? unsafeWindow : window;
   if (PW.__xtCols) return; PW.__xtCols = true;
-  const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
-  const HAS_GMX = typeof GM_xmlhttpRequest === 'function';
-  // 跨站点共享的存储（星图、花火两个域名共用一份；localStorage 是按域名分开的）
-  const gmGet = (k, d) => { if (HAS_GM) { try { const v = GM_getValue(k); return v === undefined ? d : v; } catch (e) {} } try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
-  const gmSet = (k, v) => { if (HAS_GM) { try { GM_setValue(k, v); return; } catch (e) {} } try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
-  const gmDel = k => { if (HAS_GM) { try { GM_deleteValue(k); } catch (e) {} } };
-  // 机密（GitHub 令牌）：有 GM 就只存在 GM 里，并把以前存在网页 localStorage 里的那份搬过来删掉
-  const SECRET_GH = 'xtcols_gh';
-  if (HAS_GM) { try { const old = localStorage.getItem(SECRET_GH); if (old) { if (!GM_getValue(SECRET_GH)) GM_setValue(SECRET_GH, old); localStorage.removeItem(SECRET_GH); } } catch (e) {} }
-  const ghTok = () => { if (HAS_GM) { try { return GM_getValue(SECRET_GH) || ''; } catch (e) {} } return localStorage.getItem(SECRET_GH) || ''; };
+  const SECRET_GH = 'xtcols_gh';   // GitHub 令牌（只有 gist 权限）存本设备 localStorage
+  const ghTok = () => localStorage.getItem(SECRET_GH) || '';
   // v3.45：localStorage 写满（约 5MB）时以前静默失败，收藏/屏蔽/标签点了却没存上。现在先清缓存类数据再重试，仍失败就提示一次
   const lsEvict = []; let lsWarned = false;
+  // s 可以是函数：清缓存时可能顺带把要写的这份数据本身砍小了（如商单数缓存），重试时要重新生成，不能用旧字符串
+  // 清缓存的函数 f(k) 拿到正在写的键：只砍内存、只改别的键，不自己写 k
   const lsSet = (k, s) => {
-    try { localStorage.setItem(k, s); return true; } catch (e) {
-      for (const f of lsEvict) { try { f(); } catch (_) {} try { localStorage.setItem(k, s); return true; } catch (_) {} }
+    const val = () => (typeof s === 'function' ? s() : s);
+    try { localStorage.setItem(k, val()); return true; } catch (e) {
+      for (const f of lsEvict) { try { f(k); } catch (_) {} try { localStorage.setItem(k, val()); return true; } catch (_) {} }
       console.warn('[收入视角] 本机存储写入失败', k, e);
       if (!lsWarned) { lsWarned = true; setTimeout(() => { try { toast('本机存储已满，清掉缓存后仍写不进去：刚才的改动可能没保存'); } catch (_) {} }, 0); }
       return false;
@@ -41,26 +36,14 @@
     if (e.key !== key || e.newValue == null) return;
     try { const o = JSON.parse(e.newValue), cur = getObj(); if (!o || typeof o !== 'object' || !cur) return; for (const k of Object.keys(cur)) if (!(k in o)) delete cur[k]; Object.assign(cur, o); if (after) after(); } catch (er) {}
   });
-  const ghTokSet = t => { if (HAS_GM) { try { GM_setValue(SECRET_GH, t); localStorage.removeItem(SECRET_GH); return; } catch (e) {} } localStorage.setItem(SECRET_GH, t); };
-  // 和 fetch 用法一样的请求函数，走 GM_xmlhttpRequest（不经过网页的 fetch，也不受跨域限制）；不支持时退回网页 fetch
-  const PF = PW.fetch;
-  const gmFetch = (url, opt = {}) => {
-    if (!HAS_GMX) { const o = Object.assign({}, opt); if (o.timeout && !o.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) o.signal = AbortSignal.timeout(o.timeout); delete o.timeout; return PF.call(PW, url, o); }   // 网页 fetch 没有 timeout 参数：换成 AbortSignal
-    return new Promise((res, rej) => {
-      let x = null; const sig = opt.signal;
-      if (sig && sig.aborted) return rej(new DOMException('aborted', 'AbortError'));
-      const mk = r => { const hs = {}; String(r.responseHeaders || '').split(/\r?\n/).forEach(l => { const i = l.indexOf(':'); if (i > 0) hs[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim(); }); const t = r.responseText || ''; return { ok: r.status >= 200 && r.status < 300, status: r.status, headers: { get: n => hs[String(n).toLowerCase()] ?? null }, text: () => Promise.resolve(t), json: () => Promise.resolve().then(() => JSON.parse(t)) }; };
-      try {
-        x = GM_xmlhttpRequest({ method: opt.method || 'GET', url, headers: opt.headers || {}, data: opt.body, anonymous: true, nocache: opt.cache === 'no-store', timeout: opt.timeout || 60000,
-          onload: r => res(mk(r)), onerror: () => rej(new TypeError('network error')), ontimeout: () => rej(new DOMException('timeout', 'TimeoutError')), onabort: () => rej(new DOMException('aborted', 'AbortError')) });
-      } catch (e) { return rej(e); }
-      if (sig) sig.addEventListener('abort', () => { try { x && x.abort && x.abort(); } catch (e) {} }, { once: true });
-    });
-  };
+  const ghTokSet = t => localStorage.setItem(SECRET_GH, t);
+  // 网页自己的 fetch（在页面替换掉 fetch 之前先拿住）；gmFetch 多支持一个 timeout 参数（换成 AbortSignal）
+  const F = PW.fetch;
+  const gmFetch = (url, opt = {}) => { const o = Object.assign({}, opt); if (o.timeout && !o.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) o.signal = AbortSignal.timeout(o.timeout); delete o.timeout; return F.call(PW, url, o); };
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.48';
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.52';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
@@ -71,7 +54,7 @@
     if (t) u.searchParams.delete('xtcgh');
     const hm = u.hash.match(/[#?&]xtcgh=([^&#]*)/);   // 支持 #xtcgh=令牌 和 #/upper/index?xtcgh=令牌
     if (hm) { t = t || decodeURIComponent(hm[1]); const h = u.hash.replace(/([#?&])xtcgh=[^&#]*&?/, '$1').replace(/[?&]$/, ''); u.hash = h === '#' ? '' : h; }
-    if (t) { ghTokSet(t); localStorage.removeItem('xtcols_gh_off'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
+    if (t) { ghTokSet(t); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
   } catch (e) {}
   // 手机浏览器（Firefox「辅助功能 → 字体大小」跟随系统字号）会把网页字整体放大，导致切字：先锁 100%，锁不住就量出放大倍数整体缩回去
   if (MOB) {
@@ -148,7 +131,7 @@
   // 花火：近30天商单数补查中 → 原生标题「为您找到 N 位UP主」前加转圈动画、后面写「，正在补查中...」
   function putHhLoading() {
     if (SITE !== 'hh') return;
-    if ((MOB || SITE === 'hh')) {   // 收入视角卡片里放一条补查进度（手机、电脑一样）
+    {   // 收入视角卡片里放一条补查进度（手机、电脑一样）
       const body = document.getElementById('xtc-mhhslot') || (MOB && document.querySelector('#xtc-m .mbody')); let m = document.getElementById('xtc-mhh');
       const ro = hhJob.other();
       if (!(body && enabled && (hhQueue.length || hhStop || ro))) { if (m) m.remove(); }
@@ -187,10 +170,20 @@
   }, true);
   // 本地数据库（IndexedDB，容量大）：扫过的列表页、达人视频数据保存 30 天
   const DAY = 864e5, CACHE_DAYS = 30;
-  // GitHub「修改 Gist」整个账号 100 次/小时。本设备（星图、花火两个站点、所有标签页合计）每小时最多 40 次：计数存在油猴存储里，两个域名共用一份
-  // （以前存在 localStorage，按域名各算一份，两台设备 × 两个站点最多 160 次，会超账号上限）。补查心跳只能用到 40-GW_RESERVE 次，剩下的留给收藏同步
-  const GW_KEY = 'xtcols_gw', GW_MAX = 25, GW_RESERVE = 6;   // v3.43 退回 localStorage 后计数又按域名分开：2 台设备 × 2 个站点 × 25 = 100，不超账号上限
-  const gwTake = (reserve = 0) => { let a = gmGet(GW_KEY, null); if (!Array.isArray(a)) { try { a = JSON.parse(localStorage.getItem(GW_KEY) || '[]'); } catch (e) { a = []; } } const now = Date.now(); a = a.filter(t => now - t < 3600e3); if (a.length >= GW_MAX - reserve) return false; a.push(now); gmSet(GW_KEY, a); return true; };
+  // GitHub「修改 Gist」整个账号 100 次/小时。计数存 localStorage（按域名分开、同站点各标签页合计）：每个站点每小时最多 GW_MAX 次，2 台设备 × 2 个站点 × 25 = 100，不超账号上限。
+  // 补查心跳、扫描数据同步只能用到 GW_MAX-GW_RESERVE 次（gwTake(GW_RESERVE)），最后 GW_RESERVE 次只给收藏同步
+  const GW_KEY = 'xtcols_gw', GW_MAX = 25, GW_RESERVE = 6;
+  const gwTake = (reserve = 0) => { let a = []; try { a = JSON.parse(localStorage.getItem(GW_KEY) || '[]'); } catch (e) {} if (!Array.isArray(a)) a = []; const now = Date.now(); a = a.filter(t => now - t < 3600e3); if (a.length >= GW_MAX - reserve) return false; a.push(now); try { localStorage.setItem(GW_KEY, JSON.stringify(a)); } catch (e) {} return true; };
+  // 收藏 / 扫描数据 / 补查进度三个 Gist 共用：列出账号下的 Gist，同名的取最早建的那个（两台设备同时首次运行各建一个时自动归一）；一个都没有就新建（gh 是各自的请求函数）
+  // 返回 {id, listed, changed}：listed=false 表示列表没读到、先用记住的 cur；changed=换成了另一个 Gist
+  async function gistEnsure(gh, desc, cur, file, content, reserve) {
+    let found = null;
+    try { for (let pg = 1; pg <= 10; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === desc).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g && (!found || String(g.created_at) < found.c)) found = { id: g.id, c: String(g.created_at) }; if (d.length < 100) break; } }
+    catch (e) { if (cur) return { id: cur, listed: false }; throw e; }
+    let id = found ? found.id : cur;
+    if (!id) { if (!gwTake(reserve)) throw new Error('本设备本小时 GitHub 写入次数已用完'); id = (await gh('/gists', { method: 'POST', body: JSON.stringify({ description: desc, public: false, files: { [file]: { content } } }) })).d.id; }
+    return { id, listed: true, changed: !!found && found.id !== cur };
+  }
   // 按天计的额度计数键（xtcols_views_账号_日期 等）只留 7 天，免得 localStorage 写满后收藏、屏蔽名单静默保存失败
   try { const cut = new Date(Date.now() - 7 * 864e5 + 8 * 3600e3).toISOString().slice(0, 10); for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i), m = k && k.match(/^xtcols_(views|search|viewcap)_.+_(\d{4}-\d{2}-\d{2})$/); if (m && m[2] < cut) localStorage.removeItem(k); } } catch (e) {}
   let idbDirty = false;
@@ -225,8 +218,18 @@
     if (pcTimer) return;
     pcTimer = setTimeout(flushPageCache, 3000);
   }
+  let bkRestoring = false;   // 正在从本机备份恢复（恢复完要刷新页面）：这期间页缓存不写，免得内存里的旧数据冲掉刚恢复的
+  // 恢复页缓存时把本机内存里更新的页并进备份那份（恢复期间新扫的页不丢）
+  function pcMerge(v) {
+    if (!v || !Array.isArray(v.pages)) return v;
+    const pages = new Map(v.pages.map(p => [p[0], p])), tot = new Map(Array.isArray(v.totals) ? v.totals : []), newer = new Set();
+    for (const [k, l] of pageCache) { const ts = pageTs.get(k) || 0, o = pages.get(k); if (!o || !(o[2] >= ts)) { pages.set(k, [k, l, ts]); newer.add(k.slice(0, k.lastIndexOf('#'))); } }
+    for (const [k, n] of totals) if (!tot.has(k) || newer.has(k)) tot.set(k, n);
+    return Object.assign({}, v, { pages: [...pages.values()], totals: [...tot] });
+  }
   function flushPageCache() {
     clearTimeout(pcTimer); pcTimer = null;
+    if (bkRestoring) { savePageCache(); return; }   // 恢复完会刷新页面；没刷新（没恢复出东西）就 3 秒后照常写
     if (!pcLoaded || pcLoadFail) { if (!pcLoaded) savePageCache(); return; }   // 还没读完就等读完；读失败就不写（不然会用只有本次新页的缓存覆盖整份 30 天数据）
     (() => {
       const cur = view ? scanKey(view.fk) + '#' : '\u0000';
@@ -237,8 +240,9 @@
   let pcLoaded = false, pcLoadFail = false;
   const pcReady = idb.get('pagecache', true).then(c => {
     const cut = Date.now() - CACHE_DAYS * DAY;
-    if (c && c.pages) for (const [k, l, ts] of c.pages) if (ts > cut && !pageCache.has(k)) { pageCache.set(k, cleanRows(l)); pageTs.set(k, ts); } pcVer++;   // 以前从云端合并进来的页也存在这里，同样清洗
-    if (c && c.totals) for (const [k, v] of c.totals) if (!totals.has(k)) totals.set(k, v);
+    const mig = k => { const i = k.lastIndexOf('#'); return i < 0 ? k : expMigrate(k.slice(0, i)) + k.slice(i); };   // v3.52 旧键换新键（见 expMigrate）
+    if (c && c.pages) for (const [k0, l, ts] of c.pages) { const k = mig(k0); if (ts > cut && !pageCache.has(k)) { pageCache.set(k, cleanRows(l)); pageTs.set(k, ts); } } pcVer++;   // 以前从云端合并进来的页也存在这里，同样清洗
+    if (c && c.totals) for (const [k0, v] of c.totals) { const k = expMigrate(k0); if (!totals.has(k)) totals.set(k, v); }
     try { localStorage.removeItem('xtcols_pagecache_v1'); } catch (e) {}
   }).catch(() => { pcLoadFail = true; }).finally(() => { pcLoaded = true; schedule(); });
   const flushNow = () => { if (pcTimer) flushPageCache(); };
@@ -286,9 +290,10 @@
   // 预筛：后台补齐时加上「近90天合作过的行业 = 全部行业」，只在近 90 天接过商单的达人里找（近 30 天有单的人一定在其中）
   const EXP_FIELD = 'order_experience_category_level_one_90d';
   let allInds = null;
+  const indsCached = (any) => { try { const c = JSON.parse(localStorage.getItem('xtcols_inds') || 'null'); if (c && (any || Date.now() - c.ts < 864e5) && c.ids.length) return c.ids; } catch (e) {} return null; };   // 行业列表本机缓存只信 24 小时（any：不管过没过期）
   async function getAllInds() {
     if (allInds) return allInds;
-    try { const c = JSON.parse(localStorage.getItem('xtcols_inds') || 'null'); if (c && Date.now() - c.ts < 864e5 && c.ids.length) return (allInds = c.ids); } catch (e) {}
+    const c = indsCached(); if (c) return (allInds = c);
     const r = await fetch('/gw/api/generic/industry_category?platform_source=1', { credentials: 'include', headers: { 'agw-js-conv': 'str', 'x-login-source': '1' } });
     const j = await r.json();
     const ids = (j.industry_categories || []).flatMap(x => (x.children || []).map(y => y.category_id));
@@ -296,8 +301,16 @@
     try { localStorage.setItem('xtcols_inds', JSON.stringify({ ts: Date.now(), ids })); } catch (e) {}
     return (allInds = ids);
   }
-  try { const c = JSON.parse(localStorage.getItem('xtcols_inds') || 'null'); if (c && Date.now() - c.ts < 864e5 && c.ids.length) allInds = c.ids; } catch (e) {}
+  allInds = indsCached();
   if (!allInds && SITE === 'xt') setTimeout(() => getAllInds().catch(() => {}), 0);
+  // v3.52 缓存键迁移：加了预筛的页以前存在「原请求体 + 全部行业条件」这个键下，现在存在「原请求体|exp」下（见 meta）。
+  // 本机已扫的页、总人数、「完整扫描」标记按这里换成新键，不用重扫；换不了的（行业列表变了）就当没缓存
+  function expMigrate(g) {   // g：组键（不含 #页码）；不是旧格式原样返回
+    if (SITE !== 'xt' || g.endsWith('|exp') || !g.includes(EXP_FIELD)) return g;
+    const ids = allInds || indsCached(true); if (!ids) return g;
+    try { const o = JSON.parse(g), af = o.attribute_filter || [], all = JSON.stringify(ids); const i = af.findIndex(f => f && f.field && f.field.field_name === EXP_FIELD && f.field_value === all); if (i < 0) return g; af.splice(i, 1); return JSON.stringify(o) + '|exp'; } catch (e) { return g; }
+  }
+  for (const k of Object.keys(fsSaved)) { const n = expMigrate(k); if (n !== k) { fsSaved[n] = fsSaved[k]; delete fsSaved[k]; for (const st of [fullScan, fsRestored]) if (st.delete(k)) st.add(n); if (scanLimit.has(k)) { scanLimit.set(n, scanLimit.get(k)); scanLimit.delete(k); } } }
   function scanKey(fk) {
     if (SITE === 'hh') return fk;
     const t = reqTpl.get(fk); if (!t || !t.body) return fk;
@@ -325,14 +338,17 @@
 
   // ---------- 1. 拦截页面自己的搜索请求 ----------
   // 请求体去掉分页参数 = 这组筛选条件的指纹
+  // fk = 这组筛选条件（原请求体，不含插件加的预筛）；pk = 这一页存进缓存用的组键：插件加了预筛的页存在 fk|exp 下（和后台补齐同一个键），没加的存在 fk 下
+  // v3.52：以前加了预筛的页用「带全部行业条件的请求体」当键，和后台补齐的 fk|exp 不是同一个键，同一组条件会扫两遍（键因行业列表加载早晚而不同）
   function meta(bodyText) {
     try {
+      const orig = SITE === 'xt' && prefOrig.get(bodyText), exp = !!orig; if (orig) bodyText = orig;
       const b = JSON.parse(bodyText);
-      if (SITE === 'hh') { const c = JSON.parse(bodyText); delete c.page; delete c.size; delete c.request_id; return { fk: JSON.stringify(c), page: Number(b.page) || 1, limit: Number(b.size) || 20, body: b }; }
+      if (SITE === 'hh') { const c = JSON.parse(bodyText); delete c.page; delete c.size; delete c.request_id; const fk = JSON.stringify(c); return { fk, pk: fk, page: Number(b.page) || 1, limit: Number(b.size) || 20, body: b }; }
       const pp = b.page_param || {};
-      const c = JSON.parse(bodyText); delete c.page_param;
-      return { fk: JSON.stringify(c), page: Number(pp.page) || 1, limit: Number(pp.limit) || 20, body: b };
-    } catch (e) { return { fk: 'unknown', page: 1, limit: 20, body: null }; }
+      const c = JSON.parse(bodyText); delete c.page_param; const fk = JSON.stringify(c);
+      return { fk, pk: exp ? fk + '|exp' : fk, page: Number(pp.page) || 1, limit: Number(pp.limit) || 20, body: b };
+    } catch (e) { return { fk: 'unknown', pk: 'unknown', page: 1, limit: 20, body: null }; }
   }
   function onSearch(text, url, headers, bodyText) {
     try {
@@ -344,12 +360,12 @@
       const list = (Array.isArray(j.authors) ? j.authors : []).map(a => parse(a.attribute_datas || {}));
       const m = meta(bodyText || '');
       // 网页刚返回的是最新数据（搜索次数已经花了）：一律覆盖本地旧缓存，不再沿用最多 30 天前的那份
-      putPage(m.fk + '#' + m.page, list); if (j.pagination && j.pagination.total_count != null) totals.set(m.fk, Number(j.pagination.total_count));
-      pcPost({ t: 'put', k: m.fk + '#' + m.page, l: list, ts: pageTs.get(m.fk + '#' + m.page), fk: m.fk, tot: totals.has(m.fk) ? totals.get(m.fk) : NaN });
+      putPage(m.pk + '#' + m.page, list); if (j.pagination && j.pagination.total_count != null) totals.set(m.pk, Number(j.pagination.total_count));
+      pcPost({ t: 'put', k: m.pk + '#' + m.page, l: list, ts: pageTs.get(m.pk + '#' + m.page), fk: m.pk, tot: totals.has(m.pk) ? totals.get(m.pk) : NaN });
       savePageCache();
       if (m.body) reqTpl.set(m.fk, { url, headers: headers || {}, body: m.body });
-      responses.push({ list, fk: m.fk, page: m.page, limit: m.limit }); if (responses.length > 60) responses.shift();
-      srcPage = list; view = { fk: m.fk, page: m.page, limit: m.limit };
+      responses.push({ list, fk: m.fk, pk: m.pk, page: m.page, limit: m.limit }); if (responses.length > 60) responses.shift();
+      srcPage = list; view = { fk: m.fk, pk: m.pk, page: m.page, limit: m.limit };
       sortKey = 'income'; sortDir = -1;
       schedule();
 
@@ -358,6 +374,7 @@
   const XO = PW.XMLHttpRequest.prototype.open, XS = PW.XMLHttpRequest.prototype.send, XH = PW.XMLHttpRequest.prototype.setRequestHeader;
   PW.XMLHttpRequest.prototype.open = function (m, u) { this.__xtUrl = String(u || ''); this.__xtH = {}; return XO.apply(this, arguments); };
   PW.XMLHttpRequest.prototype.setRequestHeader = function (k, v) { if (this.__xtH) this.__xtH[k] = v; return XH.apply(this, arguments); };
+  const prefOrig = new Map();   // 加了预筛的请求体 → 原请求体（收到结果时按原请求体算 fk，页存进 fk|exp）
   function withPrefilter(body) {
     if (SITE === 'hh') return body;
     if (!hideZero || !allInds || typeof body !== 'string') return body;
@@ -365,7 +382,8 @@
       const b = JSON.parse(body); b.attribute_filter = b.attribute_filter || [];
       if (b.attribute_filter.some(f => f.field && f.field.field_name === EXP_FIELD)) return body;
       b.attribute_filter.push({ field: { field_name: EXP_FIELD }, field_value: JSON.stringify(allInds) });
-      return JSON.stringify(b);
+      const out = JSON.stringify(b); prefOrig.set(out, body); if (prefOrig.size > 50) prefOrig.delete(prefOrig.keys().next().value);
+      return out;
     } catch (e) { return body; }
   }
   PW.XMLHttpRequest.prototype.send = function (body) {
@@ -378,7 +396,6 @@
     }
     return XS.apply(this, arguments);
   };
-  const F = PW.fetch;
   if (F) PW.fetch = function (input, init) {
     const p = F.apply(this, arguments);
     const u = typeof input === 'string' ? input : (input && input.url) || '';
@@ -561,11 +578,8 @@
     let gChecked = false;   // 每次打开页面重新列一遍（两台设备同时首次运行各建了一个时，也会归到最早建的那个）
     const ensureGist = () => gid && gChecked ? Promise.resolve(gid) : (gidP || (gidP = ensureGist0().finally(() => { gidP = null; })));   // 同时多处调用只建一个
     const ensureGist0 = async () => {
-      let found = null;
-      try { for (let pg = 1; pg <= 10; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === GDESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g && (!found || String(g.created_at) < found.c)) found = { id: g.id, c: String(g.created_at) }; if (d.length < 100) break; } }   // 有多个同名的取最早建的，各设备选同一个
-      catch (e) { if (gid) return gid; throw e; }
-      gChecked = true; if (found && found.id !== gid) { gid = found.id; etag = ''; }
-      if (!gid) { if (!gwTake()) throw new Error('写入预算已用完'); const r = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: GDESC, public: false, files: { [GFILE]: { content: '{"v":1,"items":{}}' } } }) }); gid = r.d.id; }
+      const r = await gistEnsure(gh, GDESC, gid, GFILE, '{"v":1,"items":{}}', 0); if (!r.listed) return gid;   // 收藏：可以用到最后的预留次数
+      gChecked = true; if (r.changed) etag = ''; gid = r.id;
       localStorage.setItem(GIST_KEY, gid); return gid;
     };
     const readGist = async (cond) => {
@@ -613,8 +627,9 @@
       try {
         if (Date.now() < gBack) return;
         const remote = await readGist(cond); if (remote === null) { gOk = true; return; }
-        const m = merge(remote); if (m.push) await writeGist(m.out); gOk = true;
-        const ns = favSig(); if (m.changed || ns !== sig) { sig = ns; saveFavs(); saveTomb(); paint(); mirror(); }
+        const m = merge(remote);
+        const ns = favSig(); if (m.changed || ns !== sig) { sig = ns; saveFavs(); saveTomb(); paint(); mirror(); }   // v3.52：先存本机再写云端（以前云端写失败，合并来的改动只在内存里，刷新就丢）
+        if (m.push) await writeGist(m.out); gOk = true;
         lastPull = Date.now();
       } catch (e) { etag = ''; if (/写入次数已用完|预算/.test(e.message)) gBack = Date.now() + 5 * 60e3; console.warn('[收入视角] 收藏云同步失败', e); }   // 清掉 etag：下次轮询完整读一遍并补传本机改动。v3.45：写入额度用完时歇 5 分钟（以前每 4 秒完整读一次 Gist，开几页就能撞上 GitHub 读取上限）
       finally { gbusy = null; }
@@ -855,8 +870,9 @@
   let hhOrdT = 0;   // 整张表有几百 KB：合并 1.5 秒内的多次改动只写一次 localStorage（以前每查一个、每收到一条实时结果都整表写一遍）
   const HH_ORD_MAX = 20000;   // v3.45：以前没有条数上限，完整扫描后能到 MB 级，和收藏、屏蔽名单抢 5MB 的 localStorage
   const trimHhOrd = max => { const ks = Object.keys(hhOrd); if (ks.length > max) for (const k of ks.sort((a, b) => hhOrd[a][1] - hhOrd[b][1]).slice(0, ks.length - max)) delete hhOrd[k]; };
-  const writeHhOrd = now => { clearTimeout(hhOrdT); hhOrdT = 0; const go = () => { hhOrdT = 0; trimHhOrd(HH_ORD_MAX); lsSet(HH_ORD_KEY, JSON.stringify(hhOrd)); }; if (now) go(); else hhOrdT = setTimeout(go, 1500); };
-  lsEvict.push(() => { localStorage.removeItem('xtcols_inds'); localStorage.removeItem(MCN_CACHE_KEY); localStorage.removeItem(MCN_TS_KEY); }, () => { trimHhOrd(5000); localStorage.setItem(HH_ORD_KEY, JSON.stringify(hhOrd)); });   // 写满时先删可再生的缓存（行业列表、MCN），再把商单数缓存砍到最新 5000 条
+  const writeHhOrd = now => { clearTimeout(hhOrdT); hhOrdT = 0; const go = () => { hhOrdT = 0; trimHhOrd(HH_ORD_MAX); lsSet(HH_ORD_KEY, () => JSON.stringify(hhOrd)); }; if (now) go(); else hhOrdT = setTimeout(go, 1500); };
+  lsEvict.push(() => { localStorage.removeItem('xtcols_inds'); localStorage.removeItem(MCN_CACHE_KEY); localStorage.removeItem(MCN_TS_KEY); },
+    k => { if (Object.keys(hhOrd).length <= 5000) return; trimHhOrd(5000); if (k !== HH_ORD_KEY) localStorage.setItem(HH_ORD_KEY, JSON.stringify(hhOrd)); });   // 写满时先删可再生的缓存（行业列表、MCN），还不够再把商单数缓存砍到最新 5000 条（本来就不到 5000 条就不动；正在写的就是它时只砍内存，由 lsSet 重新生成）
   PW.addEventListener('pagehide', () => { if (hhOrdT) writeHhOrd(true); });
   const saveHhOrd = () => { writeHhOrd(); try { hhCacheSync.dirty(); } catch (e) {} };
   const hhOrdOf = id => { const o = hhOrd[id]; return o && Date.now() - o[1] < HH_ORD_TTL ? o[0] : -1; };
@@ -888,11 +904,8 @@
     let cgid = localStorage.getItem(CKEY) || '', cgidP = null;
     let cChecked = false;   // 每次打开页面重新列一遍、取最早建的那个（两台设备同时首次运行各建一个时自动归一）
     const ensureC = () => cgid && cChecked ? Promise.resolve(cgid) : (cgidP || (cgidP = (async () => {
-      let found = null;
-      try { for (let pg = 1; pg <= 10; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === CDESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g && (!found || String(g.created_at) < found.c)) found = { id: g.id, c: String(g.created_at) }; if (d.length < 100) break; } }
-      catch (e) { if (cgid) return cgid; throw e; }
-      cChecked = true; if (found && found.id !== cgid) { cgid = found.id; etag = ''; }
-      if (!cgid) { if (!gwTake()) throw new Error('本设备本小时 GitHub 写入次数已用完'); const r = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: CDESC, public: false, files: { [FILE]: { content: '{"v":1}' } } }) }); cgid = r.d.id; }
+      const r = await gistEnsure(gh, CDESC, cgid, FILE, '{"v":1}', GW_RESERVE); if (!r.listed) return cgid;
+      cChecked = true; if (r.changed) etag = ''; cgid = r.id;
       try { localStorage.setItem(CKEY, cgid); } catch (e) {} return cgid;
     })().finally(() => { cgidP = null; })));
     const hm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
@@ -947,7 +960,7 @@
       if (gotO || gotP) { stat = `已从云端同步 ${gotO} 个商单数、${gotP} 页列表`; console.log('[收入视角] ' + stat); schedule(); }
       return { push, got: gotO + gotP };
     };
-    const write = async () => { if (!gwTake()) throw new Error('本设备本小时 GitHub 写入次数已用完，稍后自动补传'); const body = JSON.stringify({ v: 1, ts: Date.now(), gz: await gz(JSON.stringify(snapshot())) }); await gh('/gists/' + await ensureC(), { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content: body } } }) }); etag = ''; lastPush = Date.now(); isDirty = false; };
+    const write = async () => { if (!gwTake(GW_RESERVE)) throw new Error('本设备本小时 GitHub 写入次数已用完，稍后自动补传'); const body = JSON.stringify({ v: 1, ts: Date.now(), gz: await gz(JSON.stringify(snapshot())) }); await gh('/gists/' + await ensureC(), { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content: body } } }) }); etag = ''; lastPush = Date.now(); isDirty = false; };
     const sync = (cond, force) => busy || (busy = (async () => {
       try {
         if (!tok()) { setSt('云同步未开启（本设备没有 GitHub 令牌）'); return; }
@@ -958,7 +971,7 @@
         if (R) m = merge(R);
         let pushed = false;
         if ((m.push || dropOld) && (force || dropOld || Date.now() - lastPush > 10 * 60e3)) { if (R === null) { R = await read(false); if (R) merge(R); } await write(); pushed = true;
-          if (dropOld && gid() && gwTake()) { try { await gh('/gists/' + gid(), { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: null } }) }); dropOld = false; } catch (e) {} } }   // 迁移完成：删掉收藏 Gist 里的旧扫描数据
+          if (dropOld && gid() && gwTake(GW_RESERVE)) { try { await gh('/gists/' + gid(), { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: null } }) }); dropOld = false; } catch (e) {} } }   // 迁移完成：删掉收藏 Gist 里的旧扫描数据
         setSt('云同步 ✓ ' + hm(Date.now()) + (m.got ? ` 拉取${m.got}条` : '') + (pushed ? ' 已上传' : ''));
         if (m.push && !pushed) { clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 10 * 60e3 - (Date.now() - lastPush) + 1000); }
       } catch (e) { etag = ''; if (/写入次数已用完|预算/.test(e.message)) { back = Date.now() + 5 * 60e3; clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 5 * 60e3 + 1000); } setSt('云同步：' + String(e.message || e).slice(0, 34)); console.warn('[收入视角] 扫描数据云同步失败', e); }
@@ -1012,28 +1025,34 @@
     };
   }
   // 后台按顺序补查近30天商单数（每 0.8 秒 1 个），查到就更新这一行并重排
-  const hhQueue = [], hhQueued = new Set(), hhFail = {}; let hhBusy = false, hhRenderT = null, hhRenderDue = false, hhStop = '', hhFailRun = 0, hhTotal = 0;   // hhTotal：这一轮补查一共多少位（算进度用）   // hhFail：查失败的 id → 下次可重试的时间
+  const hhQueue = [], hhQueued = new Set(), hhFail = {}; let hhBusy = false, hhRenderT = null, hhRenderDue = false, hhStop = '', hhCapStop = false, hhFailRun = 0, hhTotal = 0;   // hhCapStop：hhStop 是因为到了每小时/每天上限（屏幕前的优先名单不受它限）   // hhTotal：这一轮补查一共多少位（算进度用）   // hhFail：查失败的 id → 下次可重试的时间
   // 当前正在看的行优先（v3.37）：以前先进先出，前面浏览过的条件排了几千个，新搜到的 UP 要排到最后、一直「查询中」。
-  // 现在每次重画都把当前列表里还不知道的、按显示顺序插到队首；屏幕前 HH_PRI_N 个即使别的设备在补查，本机也直接查（不等它）
-  const HH_PRI_N = 20; let hhPri = new Set();
-  function hhEnqueue(rows) {
+  // 现在每次重画都把当前列表里还不知道的、按显示顺序插到队首；屏幕前 HH_PRI_N 个即使别的设备在补查、本小时已到上限，本机也直接查（不等它）
+  // v3.52：优先名单只在换条件/换排序（priKey 变了）时，从屏幕上已显示的行里取一次；查过的移出、不再补位。
+  // 以前每次重画都重新取「前 20 个还不知道的」，查一个补一个，整张表都绕过了每小时上限和多设备协作
+  const HH_PRI_N = 20; let hhPri = new Set(), hhPriKey = null;
+  function hhEnqueue(rows, priKey, shown) {
     const now = Date.now(); if (!hhQueue.length) hhTotal = 0; const n0 = hhQueue.length;
     const want = []; for (const a of rows) if (a.orders < 0 && !(hhFail[a.id] > now)) want.push(a.id);
     for (const id of want) if (!hhQueued.has(id)) { hhQueued.add(id); hhQueue.push(id); }
     hhTotal += hhQueue.length - n0;
-    if (want.length) { const ws = new Set(want), rest = hhQueue.filter(id => !ws.has(id)); hhQueue.length = 0; hhQueue.push(...want, ...rest); }
-    hhPri = new Set(want.slice(0, HH_PRI_N));
-    if (hhBC && hhPri.size && document.visibilityState === 'visible') { const k = [...hhPri].join(','); if (k !== hhPriSent) { hhPriSent = k; try { hhBC.postMessage({ pri: [...hhPri] }); } catch (e) {} } }
+    if (priKey !== hhPriKey) {
+      hhPriKey = priKey; hhPri = new Set();
+      for (const a of shown || []) { if (hhPri.size >= HH_PRI_N) break; if (a.orders < 0 && !(hhFail[a.id] > now)) hhPri.add(a.id); }
+      if (hhBC && hhPri.size && document.visibilityState === 'visible') try { hhBC.postMessage({ pri: [...hhPri] }); } catch (e) {}
+    }
+    const pri = [...hhPri].filter(id => hhQueued.has(id));   // 优先的排最前（合并矩阵号后屏幕顺序和 want 不完全一样）
+    if (want.length || pri.length) { const ws = new Set(pri.concat(want)), rest = hhQueue.filter(id => !ws.has(id)); hhQueue.length = 0; hhQueue.push(...pri, ...want.filter(id => !hhPri.has(id)), ...rest); }
     hhPump();
   }
   // 同一台电脑开了多个花火标签页时只有抢到锁的那个在补查：正在看的标签页把要优先查的 UP 发给它，它插到自己队首（结果经 localStorage 回来）
-  let hhPriSent = '';
   const hhBC = SITE === 'hh' && typeof BroadcastChannel === 'function' ? new BroadcastChannel('xtc-hh-pri') : null;
   if (hhBC) hhBC.onmessage = e => {
     const ids = (e.data && Array.isArray(e.data.pri) ? e.data.pri : []).map(String).filter(id => /^\d{1,20}$/.test(id) && hhOrdOf(id) < 0).slice(0, HH_PRI_N);
     if (!ids.length) return;
+    if (!hhQueue.length) hhTotal = 0;
     const ws = new Set(ids), rest = hhQueue.filter(id => !ws.has(String(id)));
-    for (const id of ids) hhQueued.add(id);
+    for (const id of ids) if (!hhQueued.has(id)) { hhQueued.add(id); hhTotal++; }   // 新排进来的才算进总数（进度条分母），已在队里的只是挪到前面
     hhQueue.length = 0; hhQueue.push(...ids, ...rest); hhPri = new Set(ids); hhPump();
   };
   let ordIdx = null, ordIdxVer = -1;   // v3.45：id → 缓存里该 UP 的所有行。以前每查一个人就把整个缓存（可达 10 万行）遍历一遍
@@ -1043,13 +1062,15 @@
     for (const r of responses) for (const a of r.list) if (String(a.id) === id) { a.orders = n; a.income = a.low && n > 0 ? a.low[1] * n : 0; }
   }
   // ---------- 多设备补查协作（v3.25）：同一时间只让一台设备补查近30天商单数，其他设备看它的进度、收它查到的结果 ----------
-  // 干活的设备每 20 秒往一个单独的小 Gist（收入视角·补查进度）写心跳：进度 + 刚查到的商单数；别的设备看到 75 秒内的心跳就停下不重复查。
-  // 两台同时开始时，设备编号小的那台继续，另一台让出；干活的那台关掉/锁屏后心跳停 75 秒，另一台自动接着查
+  // 干活的设备往一个单独的小 Gist（收入视角·补查进度）写心跳（2 分钟一次，实时通道通着时 10 分钟一次）：进度 + 刚查到的商单数；别的设备看到还新的心跳（jobFresh）就停下不重复查。
+  // 两台同时开始时，设备编号小的那台继续，另一台让出；干活的那台关掉/锁屏后心跳过期，另一台自动接着查
   const hhJob = (() => {
     if (SITE !== 'hh') return { other: () => null, record() {}, beat() {}, poll() {}, rt: () => false, notify() {} };
     const DESC = '收入视角·补查进度（请勿删除）', KEY = 'xtcols_jobgist', FRESH = 300e3, BEAT = 120e3;   // GitHub「修改 Gist」整个账号每小时只有 100 次：心跳 2 分钟一次（≤30 次/小时），判定离线 5 分钟   // 每台设备写自己的 job_<设备编号>.json，不互相覆盖
     const dev = (() => { let d = localStorage.getItem('xtcols_devid'); if (!d) { d = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('xtcols_devid', d); } catch (e) {} } return d; })();
     const label = MOB ? '手机' : '电脑';
+    // 心跳还算新：对方写了自己的心跳间隔 every 就按 every×1.25（实时通道通着时它 10 分钟才写一次，以前按 5 分钟判离线，一半时间两台重复查）；旧版本没写 every 按 FRESH
+    const jobFresh = (j, now) => now - (+j.ts || 0) < Math.max(FRESH, +j.every > 0 ? Math.min(+j.every, 3600e3) * 1.25 : 0);
     const tok = ghTok;
     const FILE = 'job_' + dev + '.json';
     let wBack = 0;   // 写入额度用完时暂停到这个时间
@@ -1106,11 +1127,8 @@
     };
     let gidChecked = false;   // 每次打开页面重新列一遍 Gist、取最早建的那个：两台设备同时首次运行各建了一个时，也会自动归到同一个
     const ensure = () => gid && gidChecked ? Promise.resolve(gid) : (gidP || (gidP = (async () => {
-      let found = '';
-      try { for (let pg = 1; pg <= 10; pg++) { const r = await gh(`/gists?per_page=100&page=${pg}`); const d = r.d || []; const g = d.filter(x => x.description === DESC).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0]; if (g && (!found || String(g.created_at) < found.c)) found = { id: g.id, c: String(g.created_at) }; if (d.length < 100) break; } }
-      catch (e) { if (gid) return gid; throw e; }   // 列表读不到时先用记住的那个
-      gidChecked = true; if (found && found.id !== gid) { gid = found.id; etag = ''; }
-      if (!gid) { if (!gwTake()) throw new Error('写入预算已用完'); const r = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: DESC, public: false, files: { [FILE]: { content: '{}' } } }) }); gid = r.d.id; }
+      const r = await gistEnsure(gh, DESC, gid, FILE, '{}', GW_RESERVE); if (!r.listed) return gid;   // 列表读不到时先用记住的那个
+      gidChecked = true; if (r.changed) etag = ''; gid = r.id;
       try { localStorage.setItem(KEY, gid); } catch (e) {} return gid;
     })().finally(() => { gidP = null; })));
     const poll = async () => {
@@ -1124,7 +1142,7 @@
             let j = {}; try { j = JSON.parse(f.content || '{}'); } catch (e) { continue; }
             if (!j.dev || j.dev === dev) continue;
             const now3 = Date.now(); for (const k in (j.ord && typeof j.ord === 'object' ? j.ord : {})) { const v = okOrd(k, j.ord[k], now3); if (v && (!hhOrd[k] || hhOrd[k][1] < v[1])) { hhOrd[k] = v; got++; } }   // 收下别的设备刚查到的商单数
-            if (!j.idle && Date.now() - j.ts < FRESH && (!best || j.dev < best.dev)) best = j;   // 多台在查时取编号最小的那台
+            if (!j.idle && jobFresh(j, Date.now()) && (!best || j.dev < best.dev)) best = j;   // 多台在查时取编号最小的那台
           }
           if (got) { writeHhOrd(); schedule(); }
           remote = best;
@@ -1134,23 +1152,24 @@
       finally { busy = false; putHhLoading(); }
       if (!other() && hhQueue.length && !hhBusy) hhPump();   // 别的设备停了：本机接着查
     };
-    // 别的设备正在补查（75 秒内有心跳），且按设备编号该它干：返回它的进度
+    // 别的设备正在补查（心跳还新），且按设备编号该它干：返回它的进度
     const other = () => {
-      const g = remote && remote.dev && remote.dev !== dev && !remote.idle && Date.now() - remote.ts < FRESH ? remote : null;
+      const g = remote && remote.dev && remote.dev !== dev && !remote.idle && jobFresh(remote, Date.now()) ? remote : null;
       const c = rtOk ? (rtRemote || (g && !(g.dev in rtStates) ? g : null)) : g;   // 实时通道通着就以它为准；对方还是旧版本（不走实时）才看 Gist
       if (!c || !(!hhQueue.length || !hhBusy || c.dev < dev)) return null;
       return Object.assign({}, c, { _src: c === rtRemote ? 'rt' : 'gist' });
     };
     const record = (id, v) => { delta[id] = v; rtPush({ ord: { [id]: v } }); };
-    const beat = async force => {
-      if (force) rtPush();
-      const gap = Date.now() - lastBeat, every = rtOk ? 600e3 : BEAT;   // 实时通道通着时，Gist 心跳只当兜底：10 分钟一次
-      if (!tok() || beating || Date.now() < wBack || gap < (force ? 60e3 : every)) { if (force && !beatT && tok()) beatT = setTimeout(() => { beatT = 0; beat(true); }, Math.max(1000, 60e3 - gap)); return; }   // 强制写也至少隔 60 秒，挤掉的那次稍后补上
+    const beat = async (force, retry) => {
+      if (force && !retry) rtPush();   // 补写那次不再重复推实时通道
+      const now = Date.now(), gap = now - lastBeat, every = rtOk ? 600e3 : BEAT;   // 实时通道通着时，Gist 心跳只当兜底：10 分钟一次
+      // 强制写也至少隔 60 秒，挤掉的那次稍后补上；GitHub 403/429 暂停写入时等到 wBack 再补（以前每秒重排一次、每次都推一次实时通道）
+      if (!tok() || beating || now < wBack || gap < (force ? 60e3 : every)) { if (force && !beatT && tok()) beatT = setTimeout(() => { beatT = 0; beat(true, true); }, Math.max(1000, wBack - now, 60e3 - gap)); return; }
       if (!gwTake(GW_RESERVE)) return; beating = true; lastBeat = Date.now();   // 留出 GW_RESERVE 次给收藏同步
       try {
         const id = await ensure(); const tot = Math.max(hhTotal, hhQueue.length), idle = !hhQueue.length;
         const ks = Object.keys(delta); if (ks.length > 3000) for (const k of ks.slice(0, ks.length - 3000)) delete delta[k];
-        await gh('/gists/' + id, { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content: JSON.stringify({ dev, label, ts: Date.now(), done: tot - hhQueue.length, tot, idle, stop: hhStop || '', ord: delta }) } } }) });
+        await gh('/gists/' + id, { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content: JSON.stringify({ dev, label, ts: Date.now(), every, done: tot - hhQueue.length, tot, idle, stop: hhStop || '', ord: delta }) } } }) });   // every：本机心跳间隔，别的设备按它判断本机是否还在查
         etag = ''; if (idle) delta = {};
       } catch (e) {} finally { beating = false; }
     };
@@ -1186,25 +1205,26 @@
     return null;
   };
   async function hhPump() {
-    if (hhBusy || hhStop || !hhQueue.length) return;
+    const stopped = () => hhStop && !(hhCapStop && hhPri.has(hhQueue[0]));   // 到上限只挡后台补查，屏幕前的优先名单照查；花火限流/连续失败的暂停全部挡
+    if (hhBusy || !hhQueue.length || stopped()) return;
     // 同一台设备开了多个标签页：只让一个标签页补查（navigator.locks），其他标签页通过 storage 事件拿到结果；没抢到锁的只留一个 20 秒重试定时器（以前每调用一次就多一条，越积越多）
     if (navigator.locks && !hhPump.inLock) { hhBusy = true; navigator.locks.request('xtc-hh-pump', { ifAvailable: true }, async lock => { hhBusy = false; if (!lock) { clearTimeout(hhPump.retryT); hhPump.retryT = setTimeout(hhPump, 20000); return; } hhPump.inLock = true; try { await hhPump(); } finally { hhPump.inLock = false; } }); return; }
     hhBusy = true; let worked = false, skipN = 0;   // 队列空就直接返回：以前每次重画都会走到 finally 强制写一次 Gist，把写入额度耗光
     try {
-      while (hhQueue.length && !hhStop) {
+      while (hhQueue.length && !stopped()) {
         if (hhJob.other() && !hhPri.has(hhQueue[0])) break;   // 别的设备正在补查：不重复查，等它的结果同步过来（每 20 秒复查一次）；但眼前这几个本机直接查
-        if (!hhPri.has(hhQueue[0])) { const cw = hhCapWait(); if (cw) { hhStop = cw[0]; hhJob.notify(); setTimeout(() => { hhStop = ''; hhJob.notify(); hhPump(); schedule(); }, cw[1]); break; } }
-        const id = hhQueue.shift(); hhQueued.delete(id);   // 出队即移出，3 天后过期能重新排队（以前留在集合里，过期后永远「查询中」）
+        if (!hhPri.has(hhQueue[0])) { const cw = hhCapWait(); if (cw) { hhStop = cw[0]; hhCapStop = true; hhJob.notify(); setTimeout(() => { hhStop = ''; hhCapStop = false; hhJob.notify(); hhPump(); schedule(); }, cw[1]); break; } }
+        const id = hhQueue.shift(); hhQueued.delete(id); hhPri.delete(id);   // 出队即移出（优先名单也移出、不补位），3 天后过期能重新排队（以前留在集合里，过期后永远「查询中」）
         if (hhOrdOf(id) >= 0) { if (++skipN % 50 === 0) await new Promise(r => setTimeout(r, 0)); continue; }   // 已知的不再逐个遍历整个缓存（显示时会自动校正），批量跳过时让出主线程不卡页面
         try {
           hhQAdd(); const r = await hhJson(`${HH_API}draft/performance?upper_mid=${id}&day_range=1`);   // day_range=1 = 近30天
           const n = num(r && r.order_cnt); hhOrd[id] = [n, Date.now()]; saveHhOrd(); hhApply(id, n); hhFailRun = 0; worked = true; hhJob.record(id, hhOrd[id]); hhJob.beat();
           if (++hhOkRun >= 50) { hhOkRun = 0; hhBackN = 0; }
         } catch (e) {
-          if (/频繁|限制|上限|limit/i.test(e.message)) { const m = HH_BACK[Math.min(hhBackN++, HH_BACK.length - 1)]; hhOkRun = 0; hhStop = `花火提示查询太频繁，近30天商单数暂停补查 ${m} 分钟`; hhJob.notify(); setTimeout(() => { hhStop = ''; hhJob.notify(); hhPump(); schedule(); }, m * 60e3); hhQueue.unshift(id); hhQueued.add(id); }   // 留在队列和集合里，暂停结束接着查
+          if (/频繁|限制|上限|limit/i.test(e.message)) { const m = HH_BACK[Math.min(hhBackN++, HH_BACK.length - 1)]; hhOkRun = 0; hhCapStop = false; hhStop = `花火提示查询太频繁，近30天商单数暂停补查 ${m} 分钟`; hhJob.notify(); setTimeout(() => { hhStop = ''; hhJob.notify(); hhPump(); schedule(); }, m * 60e3); hhQueue.unshift(id); hhQueued.add(id); }   // 留在队列和集合里，暂停结束接着查
           else {   // 普通失败：这个 UP 30 分钟内不再查；连续 5 个都失败（多半是登录过期或断网）就整体暂停 5 分钟，免得一直请求
             hhQueued.delete(id); hhFail[id] = Date.now() + 30 * 6e4;
-            if (++hhFailRun >= 5) { hhFailRun = 0; hhStop = '近30天商单数连续查询失败（可能登录已过期或网络断开），5 分钟后自动重试'; setTimeout(() => { hhStop = ''; for (const k in hhFail) delete hhFail[k]; schedule(); }, 5 * 6e4); }
+            if (++hhFailRun >= 5) { hhFailRun = 0; hhCapStop = false; hhStop = '近30天商单数连续查询失败（可能登录已过期或网络断开），5 分钟后自动重试'; setTimeout(() => { hhStop = ''; for (const k in hhFail) delete hhFail[k]; schedule(); }, 5 * 6e4); }
           }
         }
         putHhLoading();
@@ -1214,11 +1234,16 @@
       }
     } finally { hhBusy = false; putHhLoading(); if (worked && !hhQueue.length) hhJob.beat(true); }   // 只在「刚才确实在查、现在查完了」时通知其他设备
   }
+  // UP 主的商业稿件列表：悬停卡片的「最新10个视频」和「个人主页」两页都要，同一个 UP 共用一个请求（失败的不留，下次重新取）
+  const hhRepP = {};
+  const hhRep = mid => hhRepP[mid] || (hhRepP[mid] = hhJson(`${HH_API}representative/list?type=2&upper_mid=${mid}`).catch(e => { delete hhRepP[mid]; throw e; }));
   async function hhLoadVids(id) {
-    const T = { play: 3, like: 4, comment: 5, danmu: 6 };   // 花火 UP 主页「最新10个视频趋势」四个标签对应的 trend_type
-    const [rep, ...trs] = await Promise.all([hhJson(`${HH_API}representative/list?type=2&upper_mid=${id}`).catch(() => null)]
-      .concat(Object.values(T).map(t => hhJson(`${HH_API}portrait/draft/trend_extra?upper_mid=${id}&trend_type=${t}`).catch(() => null))));
-    if (!rep && trs.every(t => !t)) throw new Error('花火视频数据取不到');   // 全失败不当空数据缓存 30 天
+    const T = { play: 3, like: 4, comment: 5, danmu: 6 }, FAIL = {};   // 花火 UP 主页「最新10个视频趋势」四个标签对应的 trend_type；FAIL：这个子请求失败了
+    const res = await Promise.all([hhRep(id).catch(() => FAIL)]
+      .concat(Object.values(T).map(t => hhJson(`${HH_API}portrait/draft/trend_extra?upper_mid=${id}&trend_type=${t}`).catch(() => FAIL))));
+    if (res.every(x => x === FAIL)) throw new Error('花火视频数据取不到');   // 全失败不当空数据缓存 30 天
+    const partial = res.some(x => x === FAIL);   // 有子请求失败（如 429）：这次照样显示，但不存 30 天缓存
+    const [rep, ...trs] = res.map(x => (x === FAIL ? null : x));
     const repSet = new Set((rep || []).map(v => v.bv_id));   // is_spark_avid 不等于商单（实测对不上），只认 UP 主商业稿件列表里的
     const ts = s => Math.round(new Date(String(s).replace(/-/g, '/')).getTime() / 1000) || 0;
     const m = new Map();
@@ -1227,7 +1252,7 @@
         cover: String(v.cover || '').replace(/^http:/, 'https:'), _flags: [v.is_history_explode && '爆款稿件', v.is_history_hot && '热门稿件', v.is_current_high_interact && '高互动稿件'].filter(Boolean) };
       o[k] = v.trend_cnt; m.set(v.bv_id, o); } });
     const star = (rep || []).map(v => ({ item_id: v.bv_id, video_id: v.bv_id, create_time: vn(v.pub_time), duration: v.duration, item_title: v.title, play: v.play_cnt, like: v.like_cnt, comment: v.comment_cnt, danmu: v.danmu_cnt, share: null, _spark: true, cover: String(v.cover || '').replace(/^http:/, 'https:') }));
-    return { personal: [...m.values()], star };   // star = UP 主的商业稿件（卡片「商业稿件」页）
+    return { personal: [...m.values()], star, partial };   // star = UP 主的商业稿件（卡片「商业稿件」页）
   }
   // 稿件自己的标签（B站视频页下面那排标签），柱子小卡片里用
   const hhTagCache = {};
@@ -1240,7 +1265,9 @@
   // B站个人主页：头像/横幅/签名/关注粉丝获赞 + 最新 10 条投稿（medialist 接口不用签名）
   const homeCache = {};
   const homeVid = v => ({ aid: v.id, item_id: v.bv_id, video_id: v.bv_id, item_title: v.title, cover: String(v.cover || '').replace(/^http:/, 'https:'), play: (v.cnt_info || {}).play, danmu: (v.cnt_info || {}).danmaku, duration: v.duration, create_time: v.pubtime });
-  const homeJ = u => fetch(u, { credentials: 'include' }).then(r => r.json()).then(j => { if (!j || j.code !== 0) throw new Error((j && j.message) || 'refused'); return j.data; });
+  // v3.52：B站风控常回 HTTP 412（HTML 拦截页）或 code -412/-352/-799，以前只把 message（如「请求被拦截」）当错误信息，biliBlocked 认不出、不会暂停
+  const homeJ = u => fetch(u, { credentials: 'include' }).then(r => { if (r.status === 412 || r.status === 429) throw new Error(r.status + ' 请求被拦截'); return r.json(); })
+    .then(j => { if (!j || j.code !== 0) throw new Error(j ? `${j.code} ${j.message || ''}`.trim() : 'refused'); return j.data; });
   const homeListUrl = (mid, oid) => `https://api.bilibili.com/x/v2/medialist/resource/list?type=1&biz_id=${mid}&ps=20&direction=false&desc=true&otype=2${oid ? '&oid=' + oid : ''}`;
   // ---------- 经营时间（v3.40）：最早一条公开投稿到今天；悬停看第一条爆款 ----------
   // 同一个 medialist 接口按时间正序（desc=false）取，往后翻页（oid=上一页最后一条）一路找第一条爆款。
@@ -1248,7 +1275,7 @@
   // 爆款 = 异常值（v3.41，按用户要求）：播放 ≥ 之前最近 HIT_WIN 条视频播放中位数的 HIT_X 倍，且 ≥ HIT_MIN；前面至少 HIT_PRE 条做参照。
   // 删掉/私密的视频接口里没有，所以是「最早一条还公开的投稿」
   const ascUrl = (mid, ps, oid) => `https://api.bilibili.com/x/v2/medialist/resource/list?type=1&biz_id=${mid}&ps=${ps}&direction=false&desc=false&otype=2${oid ? '&oid=' + oid : ''}`;
-  const SINCE_KEY = 'xtcols_since_v2', SINCE_TTL = 30 * 864e5, SINCE_MAX = 6000, HIT_PAGES = 10, HIT_PS = 100, HIT_WIN = 10, HIT_X = 5, HIT_MIN = 1e4, HIT_PRE = 3, HIT_RULE = 'out5w10m1e4';
+  const SINCE_KEY = 'xtcols_since_v2', SINCE_TTL = 30 * 864e5, SINCE_MAX = 6000, HIT_PAGES = 10, HIT_PS = 100, HIT_WIN = 10, HIT_X = 5, HIT_MIN = 1e4, HIT_PRE = 3, HIT_RULE = 'out5w10m1e4d';   // v3.52 规则串加 d：翻页去掉重复的游标那条，旧的序号/条数偏大，作废重找
   const median = a => { const b = [...a].sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : 0; };
   const sinceCache = (() => { try { const o = JSON.parse(localStorage.getItem(SINCE_KEY) || '{}'); for (const k in o) if (!o[k] || Date.now() - o[k].at > (o[k].miss ? 864e5 : SINCE_TTL)) delete o[k]; return o; } catch (e) { return {}; } })();
   try { localStorage.removeItem('xtcols_since_v1'); } catch (e) {}   // v1 里有被误标成「无公开投稿」的记录，作废
@@ -1268,11 +1295,11 @@
     return `<b>${sinceFmt(c.t)}</b><div class="xtc-sub">${ymd(c.t)} 起</div>`;
   }
   const sinceVal = id => { const c = sinceCache[id]; return c && c.t && !c.tUnknown ? Date.now() / 1000 - c.t : 0; };
-  const sinceQ = [], sinceQd = new Set(); let sinceBusy = false, sinceStopUntil = 0;
-  const biliBlocked = e => /412|-352|-412|风控|频繁|request was banned/i.test(String(e && e.message));
+  const sinceQ = [], sinceQd = new Set(), sinceFail = {}; let sinceBusy = false, sinceStopUntil = 0;   // sinceFail：查失败的 id → 这个时间之前不再排队（以前失败后每次重画又排回来，约 1 秒一次反复请求）
+  const biliBlocked = e => /412|429|-352|-412|-799|风控|频繁|request was banned/i.test(String(e && e.message));
   function sinceEnqueue(rows) {   // 当前显示的行按顺序插到队首（和商单数补查一样：眼前的先查）
     if (SITE !== 'hh') return;
-    const want = []; for (const a of rows.flatMap(x => (x.isMx ? x.members : [x]))) { const id = String(a.id); if (!sinceCache[id] || sinceCache[id].tUnknown) want.push(id); }
+    const now = Date.now(), want = []; for (const a of rows.flatMap(x => (x.isMx ? x.members : [x]))) { const id = String(a.id); if ((!sinceCache[id] || sinceCache[id].tUnknown) && !(sinceFail[id] > now)) want.push(id); }
     if (!want.length) return;
     const ws = new Set(want), rest = sinceQ.filter(id => !ws.has(id)); sinceQ.length = 0; sinceQ.push(...want, ...rest); for (const id of want) sinceQd.add(id);
     if (sinceQ.length > 2000) for (const id of sinceQ.splice(2000)) sinceQd.delete(id);
@@ -1292,7 +1319,8 @@
           saveSince();
           const td = document.querySelector(`#xtc-table tbody tr[data-id="${id}"] > td.xtc-since`); if (td) td.innerHTML = sinceCell(id);
           if (sortKey === 'since') { clearTimeout(sincePump.rT); sincePump.rT = setTimeout(schedule, 3000); }
-        } catch (e) { if (biliBlocked(e)) { sinceQ.unshift(id); sinceQd.add(id); sinceStopUntil = Date.now() + 10 * 6e4; setTimeout(sincePump, 10 * 6e4 + 1000); return; } }   // B站风控：停 10 分钟
+        } catch (e) { if (biliBlocked(e)) { sinceQ.unshift(id); sinceQd.add(id); sinceStopUntil = Date.now() + 10 * 6e4; setTimeout(sincePump, 10 * 6e4 + 1000); return; }   // B站风控：停 10 分钟
+          sinceFail[id] = Date.now() + 30 * 6e4; }   // 其他失败：这个 UP 30 分钟内不再查
         await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
       }
     } finally { sinceBusy = false; }
@@ -1308,7 +1336,7 @@
       const h = c.hit && c.hit.th === th ? c.hit : (c.hit = { th, n: 0, oid: '', v: null, done: false, prev: [] });
       if (!Array.isArray(h.prev)) h.prev = [];
       for (let pg = 0; pg < HIT_PAGES && !h.v && !h.done; pg++) {
-        const d = await homeJ(ascUrl(id, HIT_PS, h.oid)); const l = (d && d.media_list) || [];
+        const d = await homeJ(ascUrl(id, HIT_PS, h.oid)); const l = ((d && d.media_list) || []).filter(v => !h.oid || String(v.id) !== String(h.oid));   // 正序翻页时接口会把游标那条（上一页最后一条）再返回一次
         if ((c.tUnknown || c.miss) && !h.oid && l[0]) { c.t = +l[0].pubtime || 0; delete c.tUnknown; delete c.miss; }
         for (let i = 0; i < l.length; i++) {
           const v = l[i], play = +((v.cnt_info || {}).play) || 0;
@@ -1325,7 +1353,7 @@
   }
   function hhHome(mid) {
     if (homeCache[mid]) return Promise.resolve(homeCache[mid]);
-    return (homeCache[mid] = Promise.all([homeJ(`https://api.bilibili.com/x/web-interface/card?mid=${mid}&photo=true`), homeJ(homeListUrl(mid)), hhJson(`${HH_API}representative/list?type=2&upper_mid=${mid}`).catch(() => null)])
+    return (homeCache[mid] = Promise.all([homeJ(`https://api.bilibili.com/x/web-interface/card?mid=${mid}&photo=true`), homeJ(homeListUrl(mid)), hhRep(mid).catch(() => null)])
       .then(([c, m, rep]) => (homeCache[mid] = { mid: String(mid), c, biz: new Set((rep || []).map(v => v.bv_id)), vids: ((m && m.media_list) || []).map(homeVid), more: !!(m && m.has_more) }))
       .catch(e => { delete homeCache[mid]; throw e; }));
   }
@@ -1351,9 +1379,11 @@
     const v30 = (d.vids || []).slice().sort((x, y) => vn(y.create_time) - vn(x.create_time)).slice(0, Math.max(byDate, vn(au.posts30)));
     // 先扣掉 30 天内作品案例里已确认的商单，剩下的单数再和剩下的投稿比：够 → 都是商单（推算）；不够 → 这些投稿里有一部分是（可能）
     const rest = v30.filter(v => !(d.biz && d.biz.has(v.item_id))), left = ord - (v30.length - rest.length);
-    d.inf = new Set(left > 0 && rest.length && left >= rest.length ? rest.map(v => v.item_id) : []);
-    d.maybe = new Set(left > 0 && rest.length > left ? rest.map(v => v.item_id) : []); d.maybeTxt = `${left}/${rest.length}`;
-    const why = d.inf.size ? `30天内 ${v30.length} 条投稿 ≤ ${ord} 单 → 推算都是商单` : d.maybe.size ? `30天内 ${rest.length} 条投稿${v30.length > rest.length ? '（已确认的除外）' : ''}，约 ${left} 条是商单（虚线圈出）` : '';
+    // v3.52：主页首屏只取 20 条，近 30 天的投稿可能没取全（还有更多、且取到的最早一条还在 30 天内）：这时不推算，免得把取到的这几条都标成商单
+    const vl = d.vids || [], all30 = !d.more || (vl.length > 0 && Math.min(...vl.map(v => vn(v.create_time))) * 1000 < Date.now() - 30 * 864e5);
+    d.inf = new Set(all30 && left > 0 && rest.length && left >= rest.length ? rest.map(v => v.item_id) : []);
+    d.maybe = new Set(all30 && left > 0 && rest.length > left ? rest.map(v => v.item_id) : []); d.maybeTxt = `${left}/${rest.length}`;
+    const why = d.inf.size ? `30天内 ${v30.length} 条投稿 ≤ ${ord} 单 → 推算都是商单` : d.maybe.size ? `30天内 ${rest.length} 条投稿${v30.length > rest.length ? '（已确认的除外）' : ''}，约 ${left} 条是商单（虚线圈出）` : !all30 && ord > 0 ? `主页只取到 ${vl.length} 条，无法推算` : '';
     const h30 = `<div class="h30"><i>近30天销量 / 投稿数</i><b>${ord < 0 ? '查询中' : ord + ' 单'} / ${posts} 条</b>${why ? `<span>${why}</span>` : ''}</div>`;
     return `<div class="xtc-home"><div class="hb" style="background-image:url('${esc(https(sp.l_img))}')"><img src="${esc(https(cd.face))}"><div class="hn"><b>${esc(cd.name || '')}</b><span class="lv">LV${(cd.level_info || {}).current_level || ''}</span><div class="sg">${esc(cd.sign || '')}</div></div>
         ${h30}<div class="hs">${st('关注数', cd.attention)}${st('粉丝数', c.follower)}${st('获赞数', c.like_num)}${st('视频数', c.archive_count)}<div class="s30"><i>近30天销量/投稿</i><b>${ord < 0 ? '查询中' : ord + '单'}/${posts}条</b></div></div></div>
@@ -1417,7 +1447,7 @@
     const hit = await idb.get('vid:' + k);
     if (hit && Date.now() - hit.ts < CACHE_DAYS * DAY) return (vidCache[k] = hit.d);
     if (SITE !== 'hh' && localStorage.getItem(qKey('viewcap'))) throw new Error('今天查看达人资料的次数已用完，明天恢复');   // 额度用完还继续请求有风控风险
-    if (SITE === 'hh') { vidCache[k] = await hhLoadVids(id); idb.set('vid:' + k, { ts: Date.now(), d: vidCache[k] }); return vidCache[k]; }
+    if (SITE === 'hh') { const d = await hhLoadVids(id); vidCache[k] = d; if (!d.partial) idb.set('vid:' + k, { ts: Date.now(), d }); return d; }   // 部分子请求失败的只留在本次内存里
     const j = await getJson(`/gw/api/author/get_author_show_items_v2?o_author_id=${id}&platform_source=1&platform_channel=1&limit=15&only_assign=${VP.assign}&flow_type=${VP.noAd ? 1 : 0}`);
     addView(id);
     const slim = l => (l || []).map(v => ({ item_id: v.item_id, video_id: v.video_id, create_time: v.create_time, duration: v.duration, item_title: v.item_title || v.title, play: v.play, like: v.like, comment: v.comment, share: v.share }));
@@ -1485,7 +1515,7 @@
       if (tags.some(o => o !== t && o.toLowerCase().startsWith(tl))) sc += 5;   // 同一个词在别的话题里反复出现（品牌名 + 产品）
       if (GENERIC.test(t)) sc -= 10;
       if (NOISE.test(t)) sc -= 8;
-      if (typeof STOP !== 'undefined' && STOP.test(t)) sc -= 6;
+      if (STOP.test(t)) sc -= 6;
       if (t.length <= 6) sc += 1;
       sc += i * 0.1;   // 品牌话题常放在后面，同分取后面的
       if (sc > bs) { bs = sc; best = t; }
@@ -1557,7 +1587,7 @@
     else {
       const c = chartSvg(list);
       body = SITE === 'hh' ? `${c.svg}<div class="xtc-ptip hh"></div>` : `<div class="xtc-psum"><b>结果概览</b>　最新${list.length}个视频中最低${mName}量 <b>${S(Math.min(...c.vals))}</b>　最高${mName}量 <b>${S(Math.max(...c.vals))}</b>　${mName}量均值为 <b>${S(c.avg)}</b></div>
-        <div class="xtc-pylab">${mName}量${SITE === 'hh' ? '<span class="xtc-lg"><i style="background:#f5487f"></i>商业稿件<i style="background:#5b8ff9"></i>其他视频</span>' : VP.src !== 'star' ? '<span class="xtc-lg"><i style="background:#f5487f"></i>星图视频<i style="background:#5b8ff9"></i>非星图视频</span>' : ''}</div>${c.svg}<div class="xtc-ptip"></div>`;
+        <div class="xtc-pylab">${mName}量${VP.src !== 'star' ? '<span class="xtc-lg"><i style="background:#f5487f"></i>星图视频<i style="background:#5b8ff9"></i>非星图视频</span>' : ''}</div>${c.svg}<div class="xtc-ptip"></div>`;
     }
     vpHide(); if (vpEl) vpEl.remove(); vpEl = null;
     if (!METRICS.some(x => x[0] === VP.metric)) VP.metric = 'play';
@@ -1658,11 +1688,6 @@
     popPlace();
     if (pendSw && state !== 'loading') { const x = pendSw; pendSw = null; animSw(x.prev, x.dir); }
   }
-  // 弹窗不挡住这位达人那一行：优先放在整行下方/上方；上下都放不下就放到「达人信息」格右边
-  // 弹窗放在这位达人整行的正下方或正上方（哪边空间大放哪边），左边对齐名字，不往右挪；
-  // 空间不够就整体等比缩小（最小 0.7），再不够才允许压到这一行的边缘
-  // 弹窗紧贴名字那行文字的正下方（或正上方），左对齐名字，不缩放；可以盖住粉丝行和下面几行，但不挡名字。
-  // 上下都放不下：放在空间大的一侧，把柱状图压矮（最低 150）直到放得下
   // 弹窗放在名字右侧（盖住「· 月入」），和名字那一行垂直居中；不缩放，太高就压矮柱状图（最低 150）
   function popPlace() {
     if (!popEl || !popAnchor) return;
@@ -1819,7 +1844,7 @@
       vpKey = key; vpBar = barEl;
       if (!vpEl || !document.body.contains(vpEl)) {
         vpEl = document.createElement('div'); vpEl.id = 'xtc-vprev';
-        vpEl.innerHTML = '<video playsinline loop preload="auto" disablepictureinpicture></video><canvas class="kf"></canvas><div class="msg"></div><div class="prep">原画拖动准备中…</div><div class="ctl"><div class="row"><span class="tm">0:00 / 0:00</span><span class="vol">🔊</span></div><div class="hit"><div class="trk"><div class="bf"></div><div class="pl"></div><div class="th"></div></div></div></div>';
+        vpEl.innerHTML = '<video playsinline loop preload="auto" disablepictureinpicture></video><div class="msg"></div><div class="ctl"><div class="row"><span class="tm">0:00 / 0:00</span><span class="vol">🔊</span></div><div class="hit"><div class="trk"><div class="bf"></div><div class="pl"></div><div class="th"></div></div></div></div>';
         vpEl.onmouseenter = () => { clearTimeout(vpHideT); clearTimeout(vpT); clearTimeout(popHideT); };
         vpEl.onmouseleave = e => { vpHideSoon(); if (!popEl || !popEl.contains(e.relatedTarget)) popHide(); };
         bindCtl(vpEl);
@@ -1840,108 +1865,40 @@
       const u = await playUrl(v);
       if (vpKey !== key || !vpEl) return;
       if (!u) { msg.textContent = '取不到播放地址'; return; }
-      vpEl.dataset.vid = v.video_id || ''; vpEl._best = null; vpEl._bestNative = false; vpEl._bestKey = null;
-      vpEl.dataset.src = u; vpEl.dataset.native = ''; vpEl.querySelector('.prep').style.display = 'none';   // v1207 起不再走本机代理转码（内存大、价值低），直接播原地址
-      vid.src = u; vid.muted = localStorage.getItem('xtc_vmute') === '1';
-      // 先让视频起播，起播后再在后台生成原画拖动版本，避免抢网速/CPU 拖慢首帧
+      vid.src = u; vid.muted = localStorage.getItem('xtc_vmute') === '1';   // v1207 起不走本机代理转码，直接播原地址
       vid.onplaying = () => { msg.style.display = 'none'; };
       try { await vid.play(); } catch (e) { if (!e || e.name !== 'NotAllowedError') return;   /* 换成本地数据时打断的播放不算被拦 */ vid.muted = true; autoMuted = true; vid.play().catch(() => { msg.textContent = '浏览器拦截了自动播放'; }); }
     }, 120);
   }
   let autoMuted = false;   // 浏览器不允许有声自动播放时临时静音；页面上任意一次点击/按键后恢复声音
-  // 代理视频：本机服务用 ffmpeg 转成每 6 帧一个关键帧的版本（约 10 秒），拖进度条时浏览器几乎不用等就能解出原画
-  // 第 1 步：本机服务把原视频整段下到本机（约 1 秒），读进内存换上 → 进度条立刻整条缓冲好
-  // 第 2 步：本机用这份文件转「每 6 帧一个关键帧」的原画拖动版，好了再换上 → 拖到哪都即时出画面
-  // 本机片源准备好后先不换（播放中换会卡一下），记在小窗上；暂停或按下进度条时再换
-  function offerBest(key, file, native) {
-    if (!vpEl || vpKey !== key || !file) return;
-    if (vpEl._best && vpEl._bestNative && !native) return;   // 已有原画拖动版，不退回
-    vpEl._best = file; vpEl._bestNative = native; vpEl._bestKey = key;
-    if (native) vpEl.querySelector('.prep').style.display = 'none';   // 原画拖动版已就绪（按下进度条时自动换上）
-    const v = vpEl.querySelector('video'); v.dispatchEvent(new Event('progress'));   // 进度条立刻显示为全部缓冲
-    if (v.paused && !v.seeking) swapBest(false);
-  }
-  function swapBest(force) {
-    if (!vpEl || !vpEl._best || vpEl._bestKey !== vpKey) return false;
-    const v = vpEl.querySelector('video'); if (v.src === vpEl._best) return false;
-    return swapTo(vpKey, vpEl._best, vpEl._bestNative, force) === true;
-  }
-  const swapTo = (key, file, native, force) => {
-    if (!vpEl || vpKey !== key) return false;
-    const vid = vpEl.querySelector('video');
-    if (!force && (vid.seeking || vpEl.matches(':active'))) return null;   // 正在拖：稍后再换
-    const t = vid.currentTime, playing = !vid.paused, muted = vid.muted;
-    if (native) { vpEl.dataset.native = '1'; vpEl.querySelector('.prep').style.display = 'none'; }
-    // 换片源时视频元素会先清空成黑屏再出画面，看起来就是「闪一下」：先把当前这一帧画到覆盖层上顶住，新片源第一帧出来再撤掉
-    const cv = vpEl.querySelector('canvas.kf');
-    if (cv && vid.readyState >= 2 && vid.videoWidth) {
-      const r = vid.getBoundingClientRect(), dpr = devicePixelRatio || 1, W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
-      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-      const c2 = cv.getContext('2d'), k = Math.min(W / vid.videoWidth, H / vid.videoHeight), dw = vid.videoWidth * k, dh = vid.videoHeight * k;
-      try { c2.fillStyle = '#000'; c2.fillRect(0, 0, W, H); c2.drawImage(vid, (W - dw) / 2, (H - dh) / 2, dw, dh); cv.style.display = 'block'; vpEl.dataset.swapping = '1'; } catch (e) {}
-      const off = () => { const hide = () => { vpEl.dataset.swapping = ''; if (!vid.seeking) cv.style.display = 'none'; }; vid.requestVideoFrameCallback ? vid.requestVideoFrameCallback(hide) : hide(); };
-      vid.addEventListener('seeked', off, { once: true }); setTimeout(() => { vpEl.dataset.swapping = ''; cv.style.display = 'none'; }, 3000);
-    }
-    vid.src = file; vid.currentTime = t; vid.muted = muted; if (playing) vid.play().catch(() => {});
-    return true;
-  };
-  // （v1207 删除：toBlob / loadProxy 等本机代理转码相关函数）
-
-  // ---------- 自制播放控制条 + 关键帧即时画面 ----------
-  // 原画拖动版没好之前：拖动时先把离拖到位置最近的关键帧（原画质 jpg）画在视频画面上，真实画面解码好就无缝撤掉；
-  // 画面层在视频和控制条之间，和视频画面同位置同大小，看起来就是视频本身
-  const keyCache = new Map();   // video_id → {t, off, buf, bmp: Map}
-  async function keyFrame(id, t) {
-    const k = keyCache.get(id); if (!k) return null;
-    let lo = 0, hi = k.t.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (k.t[m] <= t) lo = m; else hi = m - 1; }   // 不晚于 t 的最近关键帧
-    if (!k.bmp.has(lo)) {
-      const b = await createImageBitmap(new Blob([k.buf.slice(k.off[lo], k.off[lo + 1])], { type: 'image/jpeg' })).catch(() => null);
-      if (!b) return null;
-      if (keyCache.get(id) !== k) { if (b.close) b.close(); return null; }   // 等待期间这条已被淘汰
-      k.bmp.set(lo, b);
-      if (k.bmp.size > 8) { const [i0, b0] = k.bmp.entries().next().value; if (b0.close) b0.close(); k.bmp.delete(i0); }
-    }
-    return k.bmp.get(lo);
-  }
+  // ---------- 自制播放控制条 ----------
   const fmtS = x => { x = Math.max(0, x || 0); const m = Math.floor(x / 60), s2 = Math.floor(x % 60); return m + ':' + String(s2).padStart(2, '0'); };
   function bindCtl(el) {
-    const v = el.querySelector('video'), cv = el.querySelector('canvas.kf'), c2 = cv.getContext('2d');
+    const v = el.querySelector('video');
     const hit = el.querySelector('.hit'), trk = el.querySelector('.trk'), pl = el.querySelector('.pl'), bf = el.querySelector('.bf'), th = el.querySelector('.th'), tm = el.querySelector('.tm'), vol = el.querySelector('.vol');
-    let dragging = false, dragT = 0, raf = 0, want = null, kfTok = 0, wasPlaying = false;
+    let dragging = false, dragT = 0, raf = 0, want = null, wasPlaying = false;
     const paint = t => { const d = v.duration || 0, f = d ? Math.min(1, Math.max(0, t / d)) : 0; pl.style.width = (f * 100) + '%'; th.style.left = (f * 100) + '%'; tm.textContent = fmtS(t) + ' / ' + fmtS(d); };
-    const paintBuf = () => { if (el._best && el._bestKey === vpKey) { bf.style.width = '100%'; return; } const d = v.duration || 0; let e = 0; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.5) e = Math.max(e, v.buffered.end(i)); bf.style.width = (d ? Math.min(1, e / d) * 100 : 0) + '%'; };
+    const paintBuf = () => { const d = v.duration || 0; let e = 0; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.5) e = Math.max(e, v.buffered.end(i)); bf.style.width = (d ? Math.min(1, e / d) * 100 : 0) + '%'; };
     const loop = () => { if (!dragging) paint(v.currentTime); raf = (!v.paused && !dragging) ? requestAnimationFrame(loop) : 0; };
     const kick = () => { if (!raf) raf = requestAnimationFrame(loop); };
     ['play', 'playing'].forEach(e => v.addEventListener(e, kick));
     ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked', 'pause'].forEach(e => v.addEventListener(e, () => { if (!dragging) paint(v.currentTime); paintBuf(); }));
     v.addEventListener('progress', paintBuf);
-    v.addEventListener('pause', () => { if (!dragging) setTimeout(() => { if (v.paused && !dragging) swapBest(false); }, 50); });
     v.addEventListener('volumechange', () => { vol.textContent = v.muted ? '🔇' : '🔊'; });
     vol.onclick = e => { e.stopPropagation(); v.muted = !v.muted; autoMuted = false; };
-    const drawKf = async t => {
-      if (el.dataset.native === '1') return;   // 原画拖动版已就绪：直接用真实画面
-      const tok = ++kfTok, b = await keyFrame(el.dataset.vid, t); if (!b || tok !== kfTok) return;
-      const r = v.getBoundingClientRect(), dpr = devicePixelRatio || 1, W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
-      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-      const k = Math.min(W / b.width, H / b.height), dw = b.width * k, dh = b.height * k;   // 和视频 object-fit:contain 一致
-      c2.fillStyle = '#000'; c2.fillRect(0, 0, W, H); c2.drawImage(b, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      cv.style.display = 'block';
-    };
-    const hideKf = () => { kfTok++; if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => { if (!dragging && !v.seeking) cv.style.display = 'none'; }); else cv.style.display = 'none'; setTimeout(() => { if (!dragging && !v.seeking) cv.style.display = 'none'; }, 400); };
     const seekTo = t => { want = t; if (!v.seeking) { v.currentTime = t; want = null; } };   // 上一次还没定位完就先记下，不排队
-    v.addEventListener('seeked', () => { if (want != null) { const t = want; want = null; v.currentTime = t; } else if (!dragging) hideKf(); });
+    v.addEventListener('seeked', () => { if (want != null) { const t = want; want = null; v.currentTime = t; } });
     const posT = e => { const r = trk.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (v.duration || 0); };
     hit.addEventListener('pointerdown', e => {
       if (!v.duration) return; e.preventDefault(); e.stopPropagation();
       dragging = true; el.classList.add('drag'); hit.setPointerCapture(e.pointerId); wasPlaying = !v.paused; v.pause();
-      swapBest(true);
-      dragT = posT(e); paint(dragT); drawKf(dragT); seekTo(dragT);
+      dragT = posT(e); paint(dragT); seekTo(dragT);
     });
-    hit.addEventListener('pointermove', e => { if (!dragging) return; dragT = posT(e); paint(dragT); drawKf(dragT); seekTo(dragT); });
-    const end = () => { if (!dragging) return; dragging = false; el.classList.remove('drag'); seekTo(dragT); if (!v.seeking) hideKf(); if (wasPlaying) v.play().catch(() => {}); };
+    hit.addEventListener('pointermove', e => { if (!dragging) return; dragT = posT(e); paint(dragT); seekTo(dragT); });
+    const end = () => { if (!dragging) return; dragging = false; el.classList.remove('drag'); seekTo(dragT); if (wasPlaying) v.play().catch(() => {}); };
     hit.addEventListener('pointerup', end); hit.addEventListener('pointercancel', end);
     hit.addEventListener('click', e => e.stopPropagation());
-    v.addEventListener('emptied', () => { if (el.dataset.swapping === '1') return; cv.style.display = 'none'; paint(0); bf.style.width = '0'; });   // 换片源时保留覆盖层和进度
+    v.addEventListener('emptied', () => { paint(0); bf.style.width = '0'; });
   }
   const unmuteOnGesture = () => { if (!autoMuted || localStorage.getItem('xtc_vmute') === '1') return; autoMuted = false; const v = vpEl && vpEl.querySelector('video'); if (v) v.muted = false; };
   document.addEventListener('pointerdown', unmuteOnGesture, true);
@@ -2040,6 +1997,8 @@
     el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
   }
   // ---------- 4. 渲染 ----------
+  // 手机弹出层统一规范里 57 条规则共用的选择器前缀：顶层筛选面板 + 面板里的各种小下拉（下面 css 里写成 ${PP}）
+  const PP = ':is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown))';
   const css = `
   #xtc-wrap{margin:8px 0 12px;font-size:13px;color:#1f2329}
   html.xtc-mlock,html.xtc-mlock body{overflow:hidden!important}
@@ -2116,73 +2075,73 @@
   html.xtc-mob,html.xtc-mob body{overflow-x:hidden!important}
   html.xtc-mob .bd-popper.is-dark,html.xtc-mob .bd-popper .bd-popper__arrow{display:none!important}
   /* 1. 面板：贴底、占满屏宽、最高 80% 屏高、背后半透明遮罩、顶部标题（标题由脚本写进 data-xtt） */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)){position:fixed!important;inset:auto 0 0 0!important;transform:none!important;width:100%!important;max-width:100%!important;min-width:0!important;max-height:80vh!important;overflow-y:auto!important;overflow-x:hidden!important;margin:0!important;padding:16px 16px 0!important;box-sizing:border-box!important;border:0!important;border-radius:16px 16px 0 0!important;background:#fff!important;font-size:15px!important;color:#18191c;z-index:99995!important;box-shadow:0 0 0 100vmax rgba(0,0,0,.4)!important}
+  ${PP}{position:fixed!important;inset:auto 0 0 0!important;transform:none!important;width:100%!important;max-width:100%!important;min-width:0!important;max-height:80vh!important;overflow-y:auto!important;overflow-x:hidden!important;margin:0!important;padding:16px 16px 0!important;box-sizing:border-box!important;border:0!important;border-radius:16px 16px 0 0!important;background:#fff!important;font-size:15px!important;color:#18191c;z-index:99995!important;box-shadow:0 0 0 100vmax rgba(0,0,0,.4)!important}
   html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown){z-index:99996!important;max-height:70vh!important;padding-bottom:calc(16px + env(safe-area-inset-bottom))!important;box-shadow:0 0 0 100vmax rgba(0,0,0,.25)!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown))[data-xtt]::before{content:attr(data-xtt);display:block;font-size:17px;font-weight:700;color:#18191c;margin:2px 2px 14px;line-height:1.3}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(div,ul,li,section,form,span,label,p):not([class*=icon]):not(.bd-checkbox__inner):not(.bd-checkbox__input):not(.bd-checkbox__original){max-width:100%!important;box-sizing:border-box}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown))>div,:is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.drop-select-list,.bd-scrollbar,.bd-scrollbar__wrap,.bd-scrollbar__view,.bd-select-dropdown__wrap,.select-content-wrapper,.cooperate-experience-select-wrapper,.crowd-select-content,.upper-sign-condition-list,.playdata-dropdown,.honor-performance-dropdown,.cooperate-price-content,.industry-crowd-select-content){width:100%!important;min-width:0!important;height:auto!important;max-height:none!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-scrollbar__bar{display:none!important}
+  ${PP}[data-xtt]::before{content:attr(data-xtt);display:block;font-size:17px;font-weight:700;color:#18191c;margin:2px 2px 14px;line-height:1.3}
+  ${PP} :is(div,ul,li,section,form,span,label,p):not([class*=icon]):not(.bd-checkbox__inner):not(.bd-checkbox__input):not(.bd-checkbox__original){max-width:100%!important;box-sizing:border-box}
+  ${PP}>div,${PP} :is(.drop-select-list,.bd-scrollbar,.bd-scrollbar__wrap,.bd-scrollbar__view,.bd-select-dropdown__wrap,.select-content-wrapper,.cooperate-experience-select-wrapper,.crowd-select-content,.upper-sign-condition-list,.playdata-dropdown,.honor-performance-dropdown,.cooperate-price-content,.industry-crowd-select-content){width:100%!important;min-width:0!important;height:auto!important;max-height:none!important}
+  ${PP} .bd-scrollbar__bar{display:none!important}
   /* 两栏 / 横排表单 → 上下排 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.cooperate-price-content,.industry-crowd-select-content,.playdata-dropdown,.honor-performance-dropdown,.crowd-select-content){display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;align-items:stretch!important;gap:4px}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.cooperate-price-content,.industry-crowd-select-content)>:is(.left,.right){width:100%!important;height:auto!important;max-height:none!important;overflow:visible!important;padding-left:0!important;padding-right:0!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.cooperate-price-content,.industry-crowd-select-content)>.right{margin-top:14px;padding-top:14px!important;border-top:1px solid #f1f2f3}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.divider,.group-divider){display:none!important}
+  ${PP} :is(.cooperate-price-content,.industry-crowd-select-content,.playdata-dropdown,.honor-performance-dropdown,.crowd-select-content){display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;align-items:stretch!important;gap:4px}
+  ${PP} :is(.cooperate-price-content,.industry-crowd-select-content)>:is(.left,.right){width:100%!important;height:auto!important;max-height:none!important;overflow:visible!important;padding-left:0!important;padding-right:0!important}
+  ${PP} :is(.cooperate-price-content,.industry-crowd-select-content)>.right{margin-top:14px;padding-top:14px!important;border-top:1px solid #f1f2f3}
+  ${PP} :is(.divider,.group-divider){display:none!important}
   /* 小标题 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.group-header,.select-title,.select-label,.right-header,.left-header,.indicator-label,.detail-label){width:100%!important;height:auto!important;margin:12px 2px 8px!important;padding:0!important;font-size:13px!important;line-height:1.4!important;color:#61666d!important;text-align:left!important}
+  ${PP} :is(.group-header,.select-title,.select-label,.right-header,.left-header,.indicator-label,.detail-label){width:100%!important;height:auto!important;margin:12px 2px 8px!important;padding:0!important;font-size:13px!important;line-height:1.4!important;color:#61666d!important;text-align:left!important}
   /* 2. 复选框 → 圆角标签（隐藏小方框，选中变粉） */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.checkbox-group,.checkbox-group-box,.select-content,.first-level-content,.second-level-content,.select-content-children){display:flex!important;flex-wrap:wrap!important;gap:8px!important;width:100%!important;height:auto!important;max-height:none!important;padding:0!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .select-content-children-box{width:100%!important;height:auto!important;margin-top:8px}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-checkbox{display:inline-flex!important;align-items:center;width:auto!important;height:auto!important;min-height:36px;margin:0!important;padding:7px 14px!important;border-radius:18px!important;background:#f6f7f8;font-size:14px!important;line-height:1.4!important;white-space:normal!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-checkbox .bd-checkbox__input{display:none!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-checkbox__label{padding:0!important;font-size:14px!important;color:inherit!important;white-space:normal!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-checkbox:is(.is-checked,.is-indeterminate),:is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-checkbox:has(.is-checked){background:#fff0f4!important;color:#fb7299!important;box-shadow:inset 0 0 0 1px #ffc2d4}
+  ${PP} :is(.checkbox-group,.checkbox-group-box,.select-content,.first-level-content,.second-level-content,.select-content-children){display:flex!important;flex-wrap:wrap!important;gap:8px!important;width:100%!important;height:auto!important;max-height:none!important;padding:0!important}
+  ${PP} .select-content-children-box{width:100%!important;height:auto!important;margin-top:8px}
+  ${PP} .bd-checkbox{display:inline-flex!important;align-items:center;width:auto!important;height:auto!important;min-height:36px;margin:0!important;padding:7px 14px!important;border-radius:18px!important;background:#f6f7f8;font-size:14px!important;line-height:1.4!important;white-space:normal!important}
+  ${PP} .bd-checkbox .bd-checkbox__input{display:none!important}
+  ${PP} .bd-checkbox__label{padding:0!important;font-size:14px!important;color:inherit!important;white-space:normal!important}
+  ${PP} .bd-checkbox:is(.is-checked,.is-indeterminate),${PP} .bd-checkbox:has(.is-checked){background:#fff0f4!important;color:#fb7299!important;box-shadow:inset 0 0 0 1px #ffc2d4}
   /* 3. 单选列表 / 合作类型 → 3 列标签格 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .simple-select-list{display:grid!important;grid-template-columns:repeat(3,1fr);gap:8px;width:100%!important;height:auto!important;max-height:none!important;overflow:visible!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.select-item,.cooperate-type-item){width:auto!important;height:auto!important;min-height:40px;margin:0!important;padding:9px 6px!important;border-radius:10px!important;background:#f6f7f8!important;display:flex!important;align-items:center;justify-content:center;text-align:center;font-size:14px!important;line-height:1.35!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.select-item-active,.cooperate-type-item.active){background:#fff0f4!important;color:#fb7299!important;font-weight:600;box-shadow:inset 0 0 0 1px #ffc2d4}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .left:has(.cooperate-type-item){display:grid!important;grid-template-columns:repeat(3,1fr);gap:8px}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .left:has(.cooperate-type-item)>.group-header{grid-column:1/-1}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .cooperate-type-item svg{display:none!important}
+  ${PP} .simple-select-list{display:grid!important;grid-template-columns:repeat(3,1fr);gap:8px;width:100%!important;height:auto!important;max-height:none!important;overflow:visible!important}
+  ${PP} :is(.select-item,.cooperate-type-item){width:auto!important;height:auto!important;min-height:40px;margin:0!important;padding:9px 6px!important;border-radius:10px!important;background:#f6f7f8!important;display:flex!important;align-items:center;justify-content:center;text-align:center;font-size:14px!important;line-height:1.35!important}
+  ${PP} :is(.select-item-active,.cooperate-type-item.active){background:#fff0f4!important;color:#fb7299!important;font-weight:600;box-shadow:inset 0 0 0 1px #ffc2d4}
+  ${PP} .left:has(.cooperate-type-item){display:grid!important;grid-template-columns:repeat(3,1fr);gap:8px}
+  ${PP} .left:has(.cooperate-type-item)>.group-header{grid-column:1/-1}
+  ${PP} .cooperate-type-item svg{display:none!important}
   /* 普通列表行（签约情况、内嵌下拉的选项、级联节点）：加高到手指好点 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.inner-item,.bd-select-dropdown__item,.bd-cascader-node){height:auto!important;min-height:44px;display:flex!important;align-items:center;padding:10px 12px!important;font-size:15px!important;line-height:1.4!important;border-radius:8px}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.bd-select-dropdown__item.selected,.bd-select-dropdown__item.is-selected,.bd-cascader-node.in-active-path,.bd-cascader-node.is-active,.inner-item.active){background:#fff0f4!important;color:#fb7299!important;font-weight:600}
+  ${PP} :is(.inner-item,.bd-select-dropdown__item,.bd-cascader-node){height:auto!important;min-height:44px;display:flex!important;align-items:center;padding:10px 12px!important;font-size:15px!important;line-height:1.4!important;border-radius:8px}
+  ${PP} :is(.bd-select-dropdown__item.selected,.bd-select-dropdown__item.is-selected,.bd-cascader-node.in-active-path,.bd-cascader-node.is-active,.inner-item.active){background:#fff0f4!important;color:#fb7299!important;font-weight:600}
   /* 4. 级联：一级在左、二级在右，各占一半 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.select-content-box,.bd-cascader-panel){display:flex!important;flex-wrap:nowrap!important;width:100%!important;height:auto!important;max-height:56vh!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.select-content-box,.bd-cascader-panel)>*{flex:1 1 0!important;min-width:0!important;width:auto!important;max-height:56vh!important;overflow-y:auto!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-cascader-menu{min-width:0!important;flex:1 1 0!important;height:auto!important;max-height:56vh!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .select-content-box .bd-checkbox{display:flex!important;width:100%!important;border-radius:8px!important;background:transparent;min-height:42px}
+  ${PP} :is(.select-content-box,.bd-cascader-panel){display:flex!important;flex-wrap:nowrap!important;width:100%!important;height:auto!important;max-height:56vh!important}
+  ${PP} :is(.select-content-box,.bd-cascader-panel)>*{flex:1 1 0!important;min-width:0!important;width:auto!important;max-height:56vh!important;overflow-y:auto!important}
+  ${PP} .bd-cascader-menu{min-width:0!important;flex:1 1 0!important;height:auto!important;max-height:56vh!important}
+  ${PP} .select-content-box .bd-checkbox{display:flex!important;width:100%!important;border-radius:8px!important;background:transparent;min-height:42px}
   /* 15 大特色人群卡片 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .feature-pkg-card{width:100%!important;height:auto!important;padding:12px!important;margin:0 0 8px!important;border-radius:12px!important;background:#f6f7f8}
+  ${PP} .feature-pkg-card{width:100%!important;height:auto!important;padding:12px!important;margin:0 0 8px!important;border-radius:12px!important;background:#f6f7f8}
   /* 5. 内嵌小下拉 / 输入框：撑满一整行；区间输入同一行 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.simple-select,.drop-select,.bd-select,.bd-cascader,.bd-input,.bd-input-group,.bd-input-number){width:100%!important;max-width:100%!important;min-width:0!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.bd-select__wrapper,.bd-input__wrapper){min-height:42px!important;border-radius:10px!important;font-size:15px!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.honor-performance-dropdown,.playdata-dropdown,.cooperate-experience-select-wrapper,.crowd-select-content) div:not([class*=bd-]):not(:has(>.bd-button)){width:100%!important;max-width:100%!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.playdata-dropdown,.honor-performance-dropdown,.cooperate-experience-select-wrapper) :is(.flex,.flex-between,[class*=flex-]):not(:has(>.bd-button)){flex-direction:column!important;flex-wrap:nowrap!important;align-items:stretch!important;gap:4px!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.playdata-dropdown,.honor-performance-dropdown) :is(.ml12,.ml8,.ml16){margin-left:0!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.bd-select,.bd-cascader)>:is(.bd-select__wrapper,.bd-input,.bd-input__wrapper){width:100%!important;max-width:100%!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .crowd-select-content :is(.flex-between,.flex){flex-wrap:wrap!important;gap:10px!important;align-items:center!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .crowd-select-content .bd-input-group{flex:1 1 100%!important;display:flex!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .crowd-select-content .bd-input-group__prepend{flex:0 0 38%!important;width:38%!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .crowd-select-content .bd-input-group>.bd-input__wrapper,:is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .crowd-select-content .bd-input-group .bd-input__wrapper{flex:1 1 0!important}
+  ${PP} :is(.simple-select,.drop-select,.bd-select,.bd-cascader,.bd-input,.bd-input-group,.bd-input-number){width:100%!important;max-width:100%!important;min-width:0!important}
+  ${PP} :is(.bd-select__wrapper,.bd-input__wrapper){min-height:42px!important;border-radius:10px!important;font-size:15px!important}
+  ${PP} :is(.honor-performance-dropdown,.playdata-dropdown,.cooperate-experience-select-wrapper,.crowd-select-content) div:not([class*=bd-]):not(:has(>.bd-button)){width:100%!important;max-width:100%!important}
+  ${PP} :is(.playdata-dropdown,.honor-performance-dropdown,.cooperate-experience-select-wrapper) :is(.flex,.flex-between,[class*=flex-]):not(:has(>.bd-button)){flex-direction:column!important;flex-wrap:nowrap!important;align-items:stretch!important;gap:4px!important}
+  ${PP} :is(.playdata-dropdown,.honor-performance-dropdown) :is(.ml12,.ml8,.ml16){margin-left:0!important}
+  ${PP} :is(.bd-select,.bd-cascader)>:is(.bd-select__wrapper,.bd-input,.bd-input__wrapper){width:100%!important;max-width:100%!important}
+  ${PP} .crowd-select-content :is(.flex-between,.flex){flex-wrap:wrap!important;gap:10px!important;align-items:center!important}
+  ${PP} .crowd-select-content .bd-input-group{flex:1 1 100%!important;display:flex!important}
+  ${PP} .crowd-select-content .bd-input-group__prepend{flex:0 0 38%!important;width:38%!important}
+  ${PP} .crowd-select-content .bd-input-group>.bd-input__wrapper,${PP} .crowd-select-content .bd-input-group .bd-input__wrapper{flex:1 1 0!important}
   /* 嵌套弹层的祖先不能带 transform / filter / contain：否则里面的 position:fixed 会以祖先为参照，面板被关在一个小格子里（自定义人群包的「人群包ID」下拉就是这样） */
   html.xtc-mob .bd-popper.drop-select-popover :has(.bd-popper){transform:none!important;filter:none!important;contain:none!important;will-change:auto!important;backdrop-filter:none!important}
   /* 列表行 / 级联节点里的复选框：保留勾选框，不做成标签 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.bd-select-dropdown__item,.bd-cascader-node) .bd-checkbox{display:inline-flex!important;width:auto!important;min-height:0!important;padding:0!important;margin:0 10px 0 0!important;background:none!important;box-shadow:none!important;border-radius:0!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.bd-select-dropdown__item,.bd-cascader-node) .bd-checkbox .bd-checkbox__input{display:inline-flex!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.bd-select-dropdown__item,.bd-cascader-node) .bd-checkbox__inner{width:18px!important;height:18px!important;border-radius:4px!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :is(.bd-select-dropdown__item,.bd-cascader-node):has(.is-checked){color:#fb7299!important;font-weight:600}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .input-wrapper{display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:8px;width:100%!important;height:auto!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .input-wrapper>span{flex:none;margin:0!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .input-wrapper .bd-input-number{flex:1 1 0!important;width:auto!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .slot-item{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:12px;width:100%!important;height:auto!important;margin-top:16px;padding:14px 0 0!important;border-top:1px solid #f1f2f3}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .slot-item::before{content:'自定义区间';font-size:13px;color:#61666d}
+  ${PP} :is(.bd-select-dropdown__item,.bd-cascader-node) .bd-checkbox{display:inline-flex!important;width:auto!important;min-height:0!important;padding:0!important;margin:0 10px 0 0!important;background:none!important;box-shadow:none!important;border-radius:0!important}
+  ${PP} :is(.bd-select-dropdown__item,.bd-cascader-node) .bd-checkbox .bd-checkbox__input{display:inline-flex!important}
+  ${PP} :is(.bd-select-dropdown__item,.bd-cascader-node) .bd-checkbox__inner{width:18px!important;height:18px!important;border-radius:4px!important}
+  ${PP} :is(.bd-select-dropdown__item,.bd-cascader-node):has(.is-checked){color:#fb7299!important;font-weight:600}
+  ${PP} .input-wrapper{display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:8px;width:100%!important;height:auto!important}
+  ${PP} .input-wrapper>span{flex:none;margin:0!important}
+  ${PP} .input-wrapper .bd-input-number{flex:1 1 0!important;width:auto!important}
+  ${PP} .slot-item{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:12px;width:100%!important;height:auto!important;margin-top:16px;padding:14px 0 0!important;border-top:1px solid #f1f2f3}
+  ${PP} .slot-item::before{content:'自定义区间';font-size:13px;color:#61666d}
   /* 6. 按钮：44px 大按钮；放按钮的那一行固定在面板底部 */
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-button{min-height:44px!important;margin:0!important;padding:0 18px!important;border-radius:22px!important;font-size:15px!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-button--text{background:#f2f3f5!important;color:#61666d!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :has(>.bd-button--primary):not(:has(>:not(.bd-button))){position:sticky;bottom:0;z-index:3;display:flex!important;flex-wrap:nowrap!important;gap:12px;width:auto!important;margin:14px -16px 0!important;padding:12px 16px calc(12px + env(safe-area-inset-bottom))!important;background:#fff;border-top:1px solid #f1f2f3;box-sizing:border-box}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :has(>.bd-button--primary):not(:has(>:not(.bd-button)))>.bd-button{flex:1 1 0!important;width:auto!important;min-width:0!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) .bd-button--primary{width:100%!important;margin-top:14px!important}
-  :is(html.xtc-mob .bd-popper.drop-select-popover,html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown)) :has(>.bd-button--primary):not(:has(>:not(.bd-button)))>.bd-button--primary{margin-top:0!important}
+  ${PP} .bd-button{min-height:44px!important;margin:0!important;padding:0 18px!important;border-radius:22px!important;font-size:15px!important}
+  ${PP} .bd-button--text{background:#f2f3f5!important;color:#61666d!important}
+  ${PP} :has(>.bd-button--primary):not(:has(>:not(.bd-button))){position:sticky;bottom:0;z-index:3;display:flex!important;flex-wrap:nowrap!important;gap:12px;width:auto!important;margin:14px -16px 0!important;padding:12px 16px calc(12px + env(safe-area-inset-bottom))!important;background:#fff;border-top:1px solid #f1f2f3;box-sizing:border-box}
+  ${PP} :has(>.bd-button--primary):not(:has(>:not(.bd-button)))>.bd-button{flex:1 1 0!important;width:auto!important;min-width:0!important}
+  ${PP} .bd-button--primary{width:100%!important;margin-top:14px!important}
+  ${PP} :has(>.bd-button--primary):not(:has(>:not(.bd-button)))>.bd-button--primary{margin-top:0!important}
   html.xtc-mob :is(.bd-popper.drop-select-popover .bd-popper:not(.is-dark),.bd-popper.bd-select-dropdown,.bd-popper.bd-select__popper,.bd-popper.bd-cascader__dropdown) :has(>.bd-button--primary):not(:has(>:not(.bd-button))){position:static;margin:14px 0 0!important;padding:0!important;border:0}
   /* 搜索框：「搜UP主/搜内容」单独一行，输入框占整行 */
   html.xtc-mob .search-input-drop .bd-input{height:auto!important}html.xtc-mob .search-input-drop .bd-input__wrapper{flex-wrap:wrap!important;height:auto!important;padding:4px 6px!important}
@@ -2316,8 +2275,6 @@
   #xtc-pop .xtc-ptip .tgrow button{border:0;background:#3370ff;color:#fff;border-radius:4px;padding:2px 10px;cursor:pointer;font-size:12px}
   #xtc-vprev{display:none;position:fixed;z-index:99999;width:240px;background:#000;border-radius:10px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.35);transform-origin:0 0;will-change:transform}
   #xtc-vprev video{display:block;width:240px;height:427px;object-fit:contain;background:#000}
-  #xtc-vprev .prep{position:absolute;left:8px;top:8px;display:none;padding:2px 8px;border-radius:10px;background:rgba(0,0,0,.55);color:#fff;font-size:11px;pointer-events:none}
-  #xtc-vprev canvas.kf{position:absolute;left:0;top:0;width:100%;height:100%;display:none;pointer-events:none}
   #xtc-vprev .ctl{position:absolute;left:0;right:0;bottom:0;padding:22px 12px 8px;background:linear-gradient(transparent,rgba(0,0,0,.55));color:#fff;font-size:13px;user-select:none}
   #xtc-vprev .ctl .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;text-shadow:0 1px 2px rgba(0,0,0,.6)}
   #xtc-vprev .ctl .vol{cursor:pointer;font-size:15px;padding:0 2px}
@@ -2369,7 +2326,7 @@
     return mine || '<span class="xtc-sub">—</span>';
   }
 
-  // ---------- 矩阵号合并：名字开头 ≥3 个字相同且同 MCN / 同头像，或开头 ≥4 个字相同且同最低报价 → 一组；同头像的也归一组 ----------
+  // ---------- 矩阵号合并：名字开头 ≥3 个字相同且同 MCN，或开头 ≥4 个字相同且同最低报价 → 一组；同一个真头像（不算 noface/默认头像）的也归一组 ----------
   // （v3.36：以前开头 3 个字 + 同价就合并，报价多是 2000/5000/1 万这类整数，「一只小鱼」「一只小熊」都报 1 万就被并成一组）
   const mxMcn = a => { const m = a.id in mcnCache ? mcnCache[a.id] : a.mcn; return m && !/花火计划个人UP主|无\/独立/.test(m) ? m : ''; };
   const mxNick = a => String(a.nick || '').replace(/\s+/g, '');
@@ -2383,7 +2340,7 @@
     });
     for (const ids of byPre.values()) for (let x = 0; x < ids.length; x++) for (let y = x + 1; y < ids.length; y++) {
       const A = rows[ids[x]], B = rows[ids[y]];
-      if ((mxMcn(A) && mxMcn(A) === mxMcn(B)) || (A.avatar && A.avatar === B.avatar) || (A.low && B.low && A.low[1] === B.low[1] && mxNick(A).slice(0, 4) === mxNick(B).slice(0, 4))) u(ids[x], ids[y]);
+      if ((mxMcn(A) && mxMcn(A) === mxMcn(B)) || (A.low && B.low && A.low[1] === B.low[1] && mxNick(A).slice(0, 4) === mxNick(B).slice(0, 4))) u(ids[x], ids[y]);
     }
     for (const ids of byAva.values()) for (let x = 1; x < ids.length; x++) u(ids[0], ids[x]);
     const g = new Map(); rows.forEach((a, i) => { const r = f(i); (g.get(r) || g.set(r, []).get(r)).push(a); });
@@ -2417,28 +2374,30 @@
   // 挑出像联系方式的片段接在第二行后面。只在电脑上（直连 127.0.0.1:17893，星图页面没有 Gist 令牌拿不到隧道地址）；结果缓存 7 天
   const DYC_K = 'xtcols_dyc_v1', DYC_TTL = 7 * 864e5;
   let dycMap = {}; try { dycMap = JSON.parse(localStorage.getItem(DYC_K) || '{}') || {}; } catch (e) {}
-  const dycNeed = new Set(); let dycT = 0, dycRounds = 0, dycBusy = false;
+  const dycNeed = new Set(); let dycT = 0, dycRounds = 0, dycBusy = false, dycDownUntil = 0, dycRvAt = 0, dycRvDue = false;   // dycDownUntil：中转连不上时，这个时间之前不再请求（重画只记下要问谁）
+  // dycRvAt：上次从中转拿到规则版本 rv 的时间。眼前的达人全在本地缓存里时插件不会去问中转，也就不知道规则改了：每 30 分钟最多空问一次（uids 为空，中转只回 rv）
   function dycHtml(uid) {
     if (SITE === 'hh' || MOB || !uid) return '';
     const v = dycMap[uid];
-    if (!v || Date.now() - v[1] > DYC_TTL) { dycNeed.add(String(uid)); clearTimeout(dycT); dycT = setTimeout(dycAsk, 400); return ''; }
+    if (!v || Date.now() - v[1] > DYC_TTL) { dycNeed.add(String(uid)); if (Date.now() >= dycDownUntil) { clearTimeout(dycT); dycT = setTimeout(dycAsk, 400); } return ''; }
+    if (Date.now() - dycRvAt > 30 * 60e3 && Date.now() >= dycDownUntil && !dycRvDue) { dycRvDue = true; clearTimeout(dycT); dycT = setTimeout(dycAsk, 400); }
     if (!v[0].length) return '';
     const full = v[0].join('\n');
     return ` · <span class="xtc-dyc" data-c="${esc(full)}" title="主页联系方式（点一下复制）：&#10;${esc(full)}">📇 ${esc(v[0][0])}${v[0].length > 1 ? ` <i>+${v[0].length - 1}</i>` : ''}</span>`;
   }
   async function dycAsk() {
-    if (dycBusy || !dycNeed.size) return; dycBusy = true;
+    if (dycBusy || (!dycNeed.size && !dycRvDue)) return; dycBusy = true;
     const uids = [...dycNeed].slice(0, 80);
     try {
-      const r = await PF.call(PW, 'http://127.0.0.1:17893/dyc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uids }), cache: 'no-store' });
-      const j = await r.json(); let got = 0;
+      const r = await F.call(PW, 'http://127.0.0.1:17893/dyc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uids }), cache: 'no-store' });
+      const j = await r.json(); let got = 0; dycRvAt = Date.now(); dycRvDue = false;
       if (j.rv && dycMap.__rv !== j.rv) { dycMap = { __rv: j.rv }; got++; }   // 中转的识别规则改了（dyc.js RULE_V）：丢掉旧结果，重画时眼前的达人重新问（只问看得到的）
       for (const [u, c] of Object.entries(j.data || {})) { if (!/^\d{1,20}$/.test(u) || !Array.isArray(c)) continue; dycMap[u] = [c.map(x => String(x).slice(0, 60)).slice(0, 3), Date.now()]; dycNeed.delete(u); if (c.length) got++; }
       const ks = Object.keys(dycMap).filter(k => k !== '__rv'); if (ks.length > 3000) ks.sort((a, b) => dycMap[a][1] - dycMap[b][1]).slice(0, ks.length - 3000).forEach(k => delete dycMap[k]);
       lsSet(DYC_K, JSON.stringify(dycMap));
       if (got) schedule();
       if (j.pending > 0 && ++dycRounds < 60) { dycBusy = false; clearTimeout(dycT); dycT = setTimeout(dycAsk, 4000); return; }
-    } catch (e) { /* 中转没开：不显示，过 2 分钟再试 */ clearTimeout(dycT); dycT = setTimeout(dycAsk, 120000); }
+    } catch (e) { /* 中转没开：不显示，过 2 分钟再试（只为问 rv 的那次不重试，30 分钟后再问） */ dycDownUntil = Date.now() + 120000; dycRvDue = false; dycRvAt = Date.now(); clearTimeout(dycT); if (dycNeed.size) dycT = setTimeout(dycAsk, 120000); }
     dycRounds = 0; dycBusy = false;
   }
   document.addEventListener('click', e => {
@@ -2464,16 +2423,24 @@
       ${(p.mixes || []).length ? `<div class="dyp-mx">${p.mixes.map(m => `<span title="${esc(m.n)}">▤ ${esc(m.n)}${m.e ? ` <i>${m.e}集</i>` : ''}</span>`).join('')}</div>` : ''}
       <div class="dyp-ft"><a href="https://www.douyin.com/user/${encodeURIComponent(p.sec || '')}" target="_blank" rel="noopener">打开抖音主页 ↗</a></div>`;
   }
+  const DYP_SEL = '#xtc-table .xtc-au .xtc-sub[data-uid]';
+  // 卡片挂在哪一行：表格重画后第二行换成了新节点，按 uid 重新找（v3.52：以前一直用悬停时那个旧节点，重画后量出来是 0，卡片跳到左上角）
+  function dypPlace(uid, sub) {
+    if (!dypEl) return;
+    const s = sub && sub.isConnected ? sub : [...document.querySelectorAll(DYP_SEL)].find(e => e.dataset.uid === uid);
+    if (!s) return;   // 这一行已不在表格里：卡片留在原处
+    const r = s.getBoundingClientRect(), h = dypEl.offsetHeight || 420; dypEl.style.left = Math.min(innerWidth - 376, Math.max(8, r.left)) + 'px'; dypEl.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - 6 - h) : r.bottom + 6) + 'px';
+  }
   async function dypShow(sub) {
     const uid = sub.dataset.uid; if (!uid) return;
     clearTimeout(dypHideT);
     if (!dypEl) { dypEl = document.createElement('div'); dypEl.id = 'xtc-dyp'; document.body.appendChild(dypEl); dypEl.onmouseenter = () => clearTimeout(dypHideT); dypEl.onmouseleave = dypHide;
       dypEl.addEventListener('click', e => { const d = e.target.closest('.dyp-id'); if (!d) return; navigator.clipboard.writeText(d.dataset.c || '').then(() => toast('已复制抖音号'), () => {}); }); }
     dypUid = uid;
-    const place = () => { if (!dypEl) return; const r = sub.getBoundingClientRect(), h = dypEl.offsetHeight || 420; dypEl.style.left = Math.min(innerWidth - 376, Math.max(8, r.left)) + 'px'; dypEl.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - 6 - h) : r.bottom + 6) + 'px'; };
+    const place = () => dypPlace(uid, sub);
     dypEl.innerHTML = '<div class="dyp-msg">正在查抖音主页…</div>'; place();
     for (let i = 0; i < 20; i++) {
-      let j; try { j = await (await PF.call(PW, 'http://127.0.0.1:17893/dyc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uids: [uid], full: 1 }), cache: 'no-store' })).json(); }
+      let j; try { j = await (await F.call(PW, 'http://127.0.0.1:17893/dyc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uids: [uid], full: 1 }), cache: 'no-store' })).json(); }
       catch (e) { if (dypEl && dypUid === uid) { dypEl.innerHTML = '<div class="dyp-msg">连不上这台电脑上的收入视角中转（tools/xingtu/rt_relay.js）</div>'; place(); } return; }
       if (!dypEl || dypUid !== uid) return;
       if (j.prof && uid in j.prof) {
@@ -2486,9 +2453,15 @@
     if (dypEl && dypUid === uid) { dypEl.innerHTML = '<div class="dyp-msg">查得有点慢，稍后再悬停一次</div>'; place(); }
   }
   document.addEventListener('mouseover', e => {
-    if (MOB || SITE === 'hh') return; const sub = e.target && e.target.closest && e.target.closest('#xtc-table .xtc-au .xtc-sub[data-uid]'); if (!sub) return;
+    if (MOB || SITE === 'hh') return; const sub = e.target && e.target.closest && e.target.closest(DYP_SEL); if (!sub) return;
     if (dypUid === sub.dataset.uid && dypEl) { clearTimeout(dypHideT); return; }
-    clearTimeout(dypShowT); dypShowT = setTimeout(() => dypShow(sub), 300); sub.onmouseleave = dypHide;
+    clearTimeout(dypShowT); dypShowT = setTimeout(() => dypShow(sub), 300);
+  });
+  // 离开第二行就收起：委托在 document 上（v3.52：以前 onmouseleave 只绑在第一次悬停的节点上，表格重画后新节点没绑，卡片一直挂着）；移进卡片本身不收
+  document.addEventListener('mouseout', e => {
+    if (MOB || SITE === 'hh') return; const sub = e.target && e.target.closest && e.target.closest(DYP_SEL); if (!sub) return;
+    const to = e.relatedTarget; if (to && (sub.contains(to) || (dypEl && dypEl.contains(to)))) return;
+    dypHide();
   });
   function rowHtml(a) {
     if (a.isMx) return mxRowHtml(a);
@@ -2531,7 +2504,7 @@
     // 原生列表是虚拟滚动，隐藏时只渲染出几行；这几行都在当前数据里就不动
     const has = arr => { const set = new Set(arr.map(a => a.nick)); return nicks.every(n => set.has(n)); };
     if (has(srcPage)) return;
-    for (let i = responses.length - 1; i >= 0; i--) if (has(responses[i].list)) { const r = responses[i]; srcPage = r.list; view = { fk: r.fk, page: r.page, limit: r.limit }; sortKey = 'income'; sortDir = -1; return; }
+    for (let i = responses.length - 1; i >= 0; i--) if (has(responses[i].list)) { const r = responses[i]; srcPage = r.list; view = { fk: r.fk, pk: r.pk, page: r.page, limit: r.limit }; sortKey = 'income'; sortDir = -1; return; }
   }
   // 手机：收入视角放在一层全屏面板里；点「筛选条件」露出原页面调条件，再点「看结果」回来
   let mobShell = null, mobShowNative = false;
@@ -2691,15 +2664,14 @@
     rescanSk = bv.sk && bv.done && isFinite(gd) && !quotaHit && !bv.composite ? bv.sk : '';
     if (scanText && isFinite(gd)) { const d = new Date(gd + 8 * 3600e3).toISOString().slice(0, 10); if (d !== bjDay()) scanText = scanText.replace(/）$/, `，数据日期 ${d.slice(5, 7)}/${d.slice(8)}）`); }
     putScanText();
-    if (SITE === 'xt' && view && view.fk && view.fk !== 'unknown') { const lv = JSON.stringify({ fk: view.fk, limit: view.limit || 20, scan: scanText || '', total: totals.has(view.fk) ? totals.get(view.fk) : null }); if (lv !== render0.lv) { render0.lv = lv; lsSet('xtcols_lastview_v1', lv); } }   // v3.48：未登录时按这个条件、用同样的算法显示
+    if (SITE === 'xt' && view && view.fk && view.fk !== 'unknown') { const lv = JSON.stringify({ fk: view.fk, limit: view.limit || 20, scan: scanText || '', total: totals.has(view.pk || view.fk) ? totals.get(view.pk || view.fk) : null }); if (lv !== render0.lv) { render0.lv = lv; lsSet('xtcols_lastview_v1', lv); } }   // v3.48：未登录时按这个条件、用同样的算法显示
     if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir);
     const flat = rows.slice();
     if (mergeMx) { const gr = groupMatrix(rows); rows.length = 0; rows.push(...gr); if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir); }
     shownRows = rows;
-    if (SITE === 'hh') hhEnqueue(flat);
     const rk = (view ? view.fk : '') + '|' + sortKey + '|' + sortDir; if (rk !== rlKey) { rlKey = rk; renderLimit = PAGE_ROWS; }   // 换条件/排序后从头显示
+    if (SITE === 'hh') hhEnqueue(flat, rk, flatRows(rows.slice(0, renderLimit)));   // 优先名单只从屏幕上显示的行里取
     if (SITE === 'hh') sinceEnqueue(rows.slice(0, renderLimit));   // 经营时间：只查显示出来的行
-    const total = flat.reduce((s, a) => s + a.income, 0), nMx = rows.filter(a => a.isMx).length;
     // 条件标签：手机一直显示；电脑在花火原生那排标签（带「清空」）没渲染出来时补上（例如刷新后恢复了条件，原生标签栏却是空的）
     const nativeChips = !MOB && SITE === 'hh' && (() => { const box = document.getElementById('contentUpperList'); for (let e = box && box.previousElementSibling; e; e = e.previousElementSibling) if ((e.textContent || '').includes('清空') && e.offsetParent) return true; return false; })();
     const mChips = enabled && SITE === 'hh' && (MOB || !nativeChips) ? hhFilterChips() : null;
@@ -2718,7 +2690,7 @@
         ${enabled ? `
         <label><input type="checkbox" id="xtc-zero" ${hideZero ? 'checked' : ''}> 隐藏近30天 0 单（自动用后面的页补齐）</label>
         <button id="xtc-csv">导出 CSV</button>${SITE === 'hh' ? `<span id="xtc-found" class="sum">花火</span>` : ''}
-        ${fillNote ? `<span class="sum" style="color:#fe2c55">${fillNote}</span>` : ''}${Object.keys(blocked).length ? `<button id="xtc-blk">已屏蔽 ${Object.keys(blocked).length} 人</button>` : ''}${MOB ? `<select id="xtc-msort">${COLS.filter(c => !c.nosort).map(c => `<option value="${c.k}"${sortKey === c.k ? ' selected' : ''}>按${c.t.replace(/（.*?）/, '')}${sortKey === c.k ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</option>`).join('')}</select>` : ''}<label title="名字开头相同、同 MCN/同头像/同报价的账号合并成一行"><input type="checkbox" id="xtc-mx" ${mergeMx ? 'checked' : ''}> 合并矩阵号</label>` : ''}
+        ${fillNote ? `<span class="sum" style="color:#fe2c55">${fillNote}</span>` : ''}${Object.keys(blocked).length ? `<button id="xtc-blk">已屏蔽 ${Object.keys(blocked).length} 人</button>` : ''}<label title="名字开头相同、同 MCN/同头像/同报价的账号合并成一行"><input type="checkbox" id="xtc-mx" ${mergeMx ? 'checked' : ''}> 合并矩阵号</label>` : ''}
       </div>`) + (enabled ? `<table id="xtc-table"><thead><tr>${COLS.map(c => `<th data-k="${c.k}" class="${c.nosort ? 'nosort' : ''}">${c.t}${sortKey === c.k ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead>
       <tbody>${rows.length ? rows.slice(0, renderLimit).map(rowHtml).join('') + moreRow(rows.length) : `<tr><td colspan="8" class="xtc-sub">${hhZero ? '花火按当前筛选条件一个 UP主都没搜到（是花火返回 0 人，不是插件过滤掉的），取消勾选或切回原列表也一样；请放宽报价、粉丝数等筛选条件' : !bv.done ? (fillErr || '正在查找符合条件的达人…') : srcPage.length ? (bv.capped ? `前 ${MAX_SCAN} 页（${MAX_SCAN * (view ? view.limit : 20)} 人）里没有更多近30天有单的达人，可以换个条件，或取消勾选「隐藏近30天 0 单」` : '按当前条件，已经没有近30天有单的达人了') : responses.length ? '没有符合当前条件的达人' : '等待列表数据…（翻页或改筛选后自动刷新）'}</td></tr>`}</tbody></table>` : '');
     if (popEl && popId) { const tr = wrap.querySelector(`#xtc-table tbody tr[data-id="${popId}"]`); if (tr) { tr.classList.add('xtc-cur'); wrap.querySelector('#xtc-table').classList.add('xtc-dim'); const na = tr.querySelector('a.xtc-nick'); if (na) popAnchor = na; } }   // 表格重画后保持高亮
@@ -2794,13 +2766,15 @@
           savePageCache();
         } else hhApply(id, -1);
         for (const k of Object.keys(vidCache)) if (k.startsWith(id + '|')) { delete vidCache[k]; idb.del('vid:' + k); }
-        hhQueue.unshift(id); hhQueued.add(id); hhPump();
+        delete hhRepP[id];
+        hhQueue.unshift(id); hhQueued.add(id); hhPri.add(id); hhPump();   // 用户点的刷新：这一个直接查
         lastFk = null; render();
         toast(hit ? `已刷新「${nick}」的报价和粉丝，近30天商单数正在重新查询` : `没搜到「${nick}」的最新资料，只重新查询近30天商单数`);
       } catch (e) { if (tr0) tr0.style.opacity = ''; toast(`刷新失败：${e.message}`); }
       return;
     }
     const t = view && reqTpl.get(view.fk); if (!t || !t.body || !nick) { toast('这一页还没有可用的请求模板，翻一下页再试'); return; }
+    if (!t.url) { toast('未登录时显示的是本机缓存，不能刷新（登录后再试）'); return; }   // 离线页造的模板没有接口地址：以前会 POST 到空地址、白扣一次搜索次数
     const tr = document.querySelector(`#xtc-table tbody tr[data-id="${id}"]`); if (tr) tr.style.opacity = '.5';
     toast(`正在刷新「${nick}」…`);
     try {
@@ -2851,7 +2825,8 @@
     const tr = e.target.closest && e.target.closest('#xtc-table tbody tr[data-id]'); if (!tr) return;
     e.preventDefault(); clearTimeout(popShowT);
     const id = tr.dataset.id, a = authors.find(x => String(x.id) === id) || {};
-    const m = menuAt(e.clientX, e.clientY, `<div class="hd">${esc(a.nick || '')}</div><div class="it danger" data-act="block">屏蔽该达人</div><div class="it" data-act="refresh">刷新</div><div class="it" data-act="fav">${favs[id] ? '取消收藏' : '收藏'}</div>`);
+    const offline = !!document.getElementById('xtc-nl');   // 星图未登录页（本机缓存）：没有「刷新」
+    const m = menuAt(e.clientX, e.clientY, `<div class="hd">${esc(a.nick || '')}</div><div class="it danger" data-act="block">屏蔽该达人</div>${offline ? '' : '<div class="it" data-act="refresh">刷新</div>'}<div class="it" data-act="fav">${favs[id] ? '取消收藏' : '收藏'}</div>`);
     m.querySelector('[data-act="block"]').onclick = () => {
       menuClose(); blocked[id] = { nick: a.nick || '', ts: Date.now() }; saveBlocked();
       tr.style.transition = 'opacity .25s, transform .25s'; tr.style.opacity = '0'; tr.style.transform = 'translateX(30px)';
@@ -2866,24 +2841,23 @@
           tr.remove(); anims.forEach(x => x.cancel());
           const si = shownRows.findIndex(x => String(x.id) === id); if (si >= 0 && si < renderLimit) renderLimit--;   // 已显示的行少了一行：不减的话滚动加载会跳过一个人
           authors = authors.filter(x => String(x.id) !== id); shownRows = shownRows.filter(x => String(x.id) !== id);
-          if (tr.dataset.mem) setTimeout(() => { lastFk = null; render(); }, 400);   // 矩阵组里的号：重算组的合计和「N 个号」
+          if (tr.dataset.mem) setTimeout(() => { lastFk = null; redraw(); }, 400);   // 矩阵组里的号：重算组的合计和「N 个号」
           const sum = document.querySelector('#xtc-bar .sum:last-of-type'); if (sum) sum.textContent = sum.textContent.replace(/共 \d+ 人/, `共 ${authors.length} 人`);
-          const bb = document.getElementById('xtc-blk'); if (bb) bb.textContent = `已屏蔽 ${Object.keys(blocked).length} 人`; else setTimeout(() => { lastFk = null; render(); }, 1500);   // 第一次屏蔽要出「已屏蔽」按钮，稍后静默重画一次
+          const bb = document.getElementById('xtc-blk'); if (bb) bb.textContent = `已屏蔽 ${Object.keys(blocked).length} 人`; else setTimeout(() => { lastFk = null; redraw(); }, 1500);   // 第一次屏蔽要出「已屏蔽」按钮，稍后静默重画一次
         };
         if (anims.length) anims[anims.length - 1].onfinish = finish; else finish();
         toast(`已屏蔽「${a.nick || id}」，可点上方「已屏蔽」按钮恢复`);
       }, 260);
     };
-    m.querySelector('[data-act="refresh"]').onclick = () => { menuClose(); refreshAuthor(id, a.nick || ''); };
+    if (!offline) m.querySelector('[data-act="refresh"]').onclick = () => { menuClose(); refreshAuthor(id, a.nick || ''); };
     m.querySelector('[data-act="fav"]').onclick = () => { menuClose(); if (favs[id]) delete favs[id]; else favs[id] = { nick: a.nick || '', ts: Date.now() }; saveFavs(); tr.classList.toggle('xtc-fav', !!favs[id]); favSync.toggle(id, !!favs[id], a.nick || ''); toast(favs[id] ? `已收藏「${a.nick || id}」` : `已取消收藏「${a.nick || id}」`); };
   });
-  // 重画表格时让行平滑移动到新位置（FLIP）：原有的行从旧位置滑过去，新补进来的行淡入
-  // 重画表格时让屏幕上看得见的行平滑移到新位置（FLIP）。先一次性读完所有位置、再统一加动画，
+  // 重画表格时让屏幕上看得见的行平滑移到新位置（FLIP），新补进来的行淡入。先一次性读完所有位置、再统一加动画，
   // 不能边读边写（每加一个动画再读下一行位置会让浏览器把几百行整表重排一遍，800 多行时卡十几秒）
   function flipRender() {
     const vh = innerHeight, pos = new Map();
     for (const tr of document.querySelectorAll('#xtc-table tbody tr[data-id]')) { const t = tr.getBoundingClientRect().top; if (t > -200 && t < vh + 200) pos.set(tr.dataset.id, t); }
-    lastFk = null; render();
+    lastFk = null; redraw();
     const jobs = [];
     for (const tr of document.querySelectorAll('#xtc-table tbody tr[data-id]')) { const now = tr.getBoundingClientRect().top; if (now > vh + 200) break; if (now < -200) continue; jobs.push([tr, pos.get(tr.dataset.id), now]); }   // 只读
     jobs.forEach(([tr, old, now], i) => {   // 再统一写
@@ -2956,7 +2930,7 @@
   function filterTick() {
     if (SITE === 'hh') return hhFilterTick();
     if (filterFrozen()) return;
-    if (!/\/creator\/market/.test(location.pathname)) { filtersRestored = false; mkStore = null; return; }
+    if (!/\/creator\/market/.test(location.pathname)) { mkStore = null; return; }   // v3.52：离开再回来不再重新恢复（和花火一样；以前会把另一个标签页存的条件套到这个标签页上）
     const st = marketStore(); if (!st) return;
     const fr = st.marketFiltersReturn, sr = st.marketSearchReturn || {};
     if (!filtersRestored) {
@@ -2990,46 +2964,56 @@
   const bkDev = (() => { let d = localStorage.getItem('xtcols_devid'); if (!d) { d = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('xtcols_devid', d); } catch (e) {} } return String(d).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'x'; })();
   const bkGet = n => F.call(PW, BK_URL + n).then(r => r.json()).catch(() => null);
   const bkPut = (n, data, meta) => F.call(PW, BK_URL + n, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ ts: Date.now(), dev: bkDev }, meta || {}, { data })) }).then(r => r.ok).catch(() => false);
-  let bkShared = { ls: null, idb: null };   // 共用那份的 {dev, n}（启动时读到的）
-  const bkMine = (kind, n) => { const s0 = bkShared[kind]; return !s0 || !s0.dev || s0.dev === bkDev || n >= (s0.n || 0); };
+  // v3.52：要不要更新共用那份（ls / idb），以前看的是启动时读到的快照、比的是键个数（测试目录只有 1 个收藏也有 22 个键，能把主力的 500 个收藏冲掉）。
+  // 现在每次写共用份之前现取一次最新的，按真实数据量比：收藏数 + 屏蔽数，一样多再比字节数；共用 idb 比压缩后的字节数
+  const bkMeasure = data => { const c = k => { try { const o = JSON.parse((data || {})[k] || '{}'); return o && typeof o === 'object' ? Object.keys(o).length : 0; } catch (e) { return 0; } }; return { items: c(FAV_KEY) + c(BLOCK_KEY), bytes: JSON.stringify(data || {}).length }; };
+  const bkMineLs = (s0, me) => { if (!s0 || !s0.dev || s0.dev === bkDev || !s0.data) return true; const o = bkMeasure(s0.data); return me.items > o.items || (me.items === o.items && me.bytes >= o.bytes); };
+  let bkIdb = null;   // 本机最近一次写共用 idb：{dev, n, bytes, ts}
+  const bkIdbMeta = s0 => (bkIdb && !(s0 && s0.ts > bkIdb.ts) ? bkIdb : s0 && s0.idbDev ? { dev: s0.idbDev, n: s0.idbN || 0, bytes: s0.idbBytes || 0 } : null);   // 共用 idb 是谁写的记在共用 ls 里（ls 小，读它就知道，不用下载整库）
+  const bkMineIdb = (m, n, bytes) => !m || !m.dev || m.dev === bkDev || (m.bytes ? bytes >= m.bytes : n >= (m.n || 0));
   let bkNoFlush = false;
   let lastLs = '', bkBusy = false;
   let lastIdbBk = 0;
   const gz = async str => { const cs = new Blob([str]).stream().pipeThrough(new CompressionStream('gzip')); const buf = new Uint8Array(await new Response(cs).arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); return btoa(bin); };
   const gunzip = async b64 => { const bin = atob(b64), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); };
   async function bkFlush(force) {
-    if (MOB || bkNoFlush) return;
+    if (MOB || bkNoFlush || bkRestoring) return;
     if (bkBusy) return; bkBusy = true;
     try { await bkReady; } catch (e) { bkBusy = false; return; }
+    if (bkNoFlush || bkRestoring) { bkBusy = false; return; }   // 刚从备份恢复、正在刷新页面：内存里还是旧数据，不能写
     try {
       const ls = lsSnap(), str = JSON.stringify(ls), n = Object.keys(ls).length;
-      if (str !== lastLs && n && await bkPut('ls-' + bkDev, ls, { n })) { lastLs = str; const bi = bkShared.idb || {}; if (bkMine('ls', n) && await bkPut('ls', ls, { n, idbDev: bi.dev || '', idbN: bi.n || 0 })) bkShared.ls = { dev: bkDev, n }; }   // 共用 idb 是谁写的记在 ls 里（ls 小，启动时读它就知道，不用下载整库）
+      if (str !== lastLs && n && await bkPut('ls-' + bkDev, ls, { n })) {
+        lastLs = str; const me = bkMeasure(ls), s0 = await bkGet('ls'), bi = bkIdbMeta(s0) || {};
+        if (bkMineLs(s0, me)) await bkPut('ls', ls, { n, items: me.items, bytes: me.bytes, idbDev: bi.dev || '', idbN: bi.n || 0, idbBytes: bi.bytes || 0 });
+      }
       if (idbDirty && (force || Date.now() - lastIdbBk > 30 * 60 * 1000)) { idbDirty = false; lastIdbBk = Date.now(); const all = await idb.all(); const z = all.length ? await gz(JSON.stringify(all)) : '';   // 达人缓存压缩后最多 30 分钟备份一次
-        if (all.length) { if (!(await bkPut('idb-' + bkDev, { gz: z }, { n: all.length }))) idbDirty = true; else { try { localStorage.setItem('xtcols_bk_idb', String(Date.now())); } catch (e) {} if (bkMine('idb', all.length) && await bkPut('idb', { gz: z }, { n: all.length })) { bkShared.idb = { dev: bkDev, n: all.length }; lastLs = ''; } } } }
+        if (all.length) { if (!(await bkPut('idb-' + bkDev, { gz: z }, { n: all.length }))) idbDirty = true; else { try { localStorage.setItem('xtcols_bk_idb', String(Date.now())); } catch (e) {} if (bkMineIdb(bkIdbMeta(await bkGet('ls')), all.length, z.length) && await bkPut('idb', { gz: z }, { n: all.length })) { bkIdb = { dev: bkDev, n: all.length, bytes: z.length, ts: Date.now() }; lastLs = ''; } } } }
     } finally { bkBusy = false; }
   }
   const bkReady = (async () => {
     if (MOB) return;   // 手机上没有本机备份服务，不去请求 127.0.0.1
-    let restored = 0;
-    const ls = await bkGet('ls');
-    if (ls) { bkShared.ls = { dev: ls.dev || '', n: ls.n || (ls.data ? Object.keys(ls.data).length : 0) }; if (ls.idbDev) bkShared.idb = { dev: ls.idbDev, n: ls.idbN || 0 }; }
-    // 只在本机数据确实被清掉时恢复（「活着」标记没了）：以前是「本机没有这个键就补回」，会把插件主动删掉的键（失效的 Gist 编号等）复活
-    const wiped = localStorage.getItem('xtcols_alive') === null;
-    if (wiped && ls && ls.data) for (const [k, v] of Object.entries(ls.data)) if (!BK_SKIP.includes(k) && localStorage.getItem(k) === null) {   // 设备编号不恢复：两个浏览器拿到同一个编号会互相看不见
-      try { localStorage.setItem(k, v); restored++; } catch (e) {} }
-    const hasPc = !!(await idb.get('pagecache'));
-    if (!hasPc) {
-      const db = await bkGet('idb');
-      if (db) bkShared.idb = { dev: db.dev || '', n: db.n || 0 };
-      let rows = db && db.data; if (rows && rows.gz) { try { rows = JSON.parse(await gunzip(rows.gz)); } catch (e) { rows = null; } }
-      if (Array.isArray(rows)) { for (const [k, v] of rows) await idb.set(k, v); restored += rows.length; }
-    }
-    try { localStorage.setItem('xtcols_alive', '1'); } catch (e) {}
-    // 恢复了数据必须刷新：内存里还是启动时读到的空数据，不刷新的话随后任何一次保存都会把刚恢复的数据冲掉（每份备份只自动刷新一次，防止死循环）
-    if (restored) { const tag = String((ls && ls.ts) || 0); if (sessionStorage.getItem('xtcols_restored') !== tag) { sessionStorage.setItem('xtcols_restored', tag); location.reload(); return; } bkNoFlush = true; console.warn('[收入视角] 恢复后刷新仍读不到数据，本次不写备份'); return; }
-    if (wiped) setTimeout(() => toast('已从本机备份恢复插件数据'), 3000);
-    idbDirty = idbDirty || !hasPc || Date.now() - (+localStorage.getItem('xtcols_bk_idb') || 0) > 864e5; lastLs = '';   // 启动时只备份 localStorage；整库只在有改动或超过 1 天没备份时才传（以前每次打开都整库压缩上传约 3MB）
-    setTimeout(() => bkFlush(true), 20000);
+    let restored = 0, reloading = false;
+    try {
+      const ls = await bkGet('ls');
+      // 只在本机数据确实被清掉时恢复（「活着」标记没了）：以前是「本机没有这个键就补回」，会把插件主动删掉的键（失效的 Gist 编号等）复活
+      const wiped = localStorage.getItem('xtcols_alive') === null;
+      if (wiped && ls && ls.data) { bkRestoring = true; for (const [k, v] of Object.entries(ls.data)) if (!BK_SKIP.includes(k) && localStorage.getItem(k) === null) {   // 设备编号不恢复：两个浏览器拿到同一个编号会互相看不见
+        try { localStorage.setItem(k, v); restored++; } catch (e) {} } }
+      const hasPc = !!(await idb.get('pagecache'));
+      if (!hasPc) {
+        bkRestoring = true;   // 恢复期间页缓存、备份都不写（v3.52：以前刷新页面时 visibilitychange 把内存里的空页缓存写回去，刚恢复的被冲掉）
+        const db = await bkGet('idb');
+        let rows = db && db.data; if (rows && rows.gz) { try { rows = JSON.parse(await gunzip(rows.gz)); } catch (e) { rows = null; } }
+        if (Array.isArray(rows)) { for (const [k, v] of rows) await idb.set(k, k === 'pagecache' ? pcMerge(v) : v); restored += rows.length; }   // 页缓存：恢复期间本机新扫的页并进去
+      }
+      try { localStorage.setItem('xtcols_alive', '1'); } catch (e) {}
+      // 恢复了数据必须刷新：内存里还是启动时读到的空数据，不刷新的话随后任何一次保存都会把刚恢复的数据冲掉（每份备份只自动刷新一次，防止死循环）
+      if (restored) { const tag = String((ls && ls.ts) || 0); if (sessionStorage.getItem('xtcols_restored') !== tag) { sessionStorage.setItem('xtcols_restored', tag); reloading = true; location.reload(); return; } bkNoFlush = true; console.warn('[收入视角] 恢复后刷新仍读不到数据，本次不写备份'); return; }
+      if (wiped) setTimeout(() => toast('已从本机备份恢复插件数据'), 3000);
+      idbDirty = idbDirty || !hasPc || Date.now() - (+localStorage.getItem('xtcols_bk_idb') || 0) > 864e5; lastLs = '';   // 启动时只备份 localStorage；整库只在有改动或超过 1 天没备份时才传（以前每次打开都整库压缩上传约 3MB）
+      setTimeout(() => bkFlush(true), 20000);
+    } finally { if (!reloading) bkRestoring = false; }   // 要刷新页面就一直挡着，直到页面卸载
   })();
   setInterval(bkFlush, 3 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { bkFlush(false); flushPageCache(); } else if (hhRenderDue) { hhRenderDue = false; schedule(); } });   // 切后台只备份 localStorage，整库最多 30 分钟一次
@@ -3051,7 +3035,9 @@
 
   // 列表区域会被星图重新渲染，用节流的观察器保持替换状态
   let timer = null;
-  function schedule() { clearTimeout(timer); timer = setTimeout(render, fetching ? 700 : 80); }   // 扫描中表格整表重画降到每 0.7 秒一次
+  let offlineDraw = null;   // 星图未登录页（本机缓存）开着时 = 它的重画函数；render() 在那里不起作用
+  const redraw = () => (offlineDraw ? offlineDraw() : render());
+  function schedule() { clearTimeout(timer); timer = setTimeout(redraw, fetching ? 700 : 80); }   // 扫描中表格整表重画降到每 0.7 秒一次
   function sig(list) { const n = nativeNicks(list); return (n === null ? 'loading' : n.join('|')) + '#' + nativeParts(list).map(e => e.style.display).join(','); }
   const obs = new MutationObserver(muts => {
     const wrap = document.getElementById('xtc-wrap');
@@ -3061,7 +3047,7 @@
     const list = document.querySelector(LIST_SEL);
     if (!list) return;
     if (!wrap || sig(list) !== lastSig) schedule();   // 原生列表换人了（筛选/翻页/缓存）就重画
-    else { if (scanText && !document.getElementById('xtc-scan')) putScanText(); if (SITE === 'hh' && (!!hhQueue.length !== !!document.getElementById('xtc-hhld') || (MOB || SITE === 'hh') && !!(hhQueue.length || hhStop || hhJob.other()) !== !!document.getElementById('xtc-mhh'))) putHhLoading(); }
+    else { if (scanText && !document.getElementById('xtc-scan')) putScanText(); if (SITE === 'hh' && (!!hhQueue.length !== !!document.getElementById('xtc-hhld') || !!(hhQueue.length || hhStop || hhJob.other()) !== !!document.getElementById('xtc-mhh'))) putHhLoading(); }
   });
   // ---------- 星图未登录时看之前的列表（v3.46）：星图没登录会跳回首页、搜索接口也不给数据。插件在页面上显示本机缓存的列表（和登录时同样的表格），右上角显示「未登录」 ----------
   // 不改星图的登录状态：数据全部是本机近 30 天扫过的缓存，工具栏标出抓取日期
@@ -3088,6 +3074,8 @@
       return out.length ? out.join(' · ') : '未设筛选条件';
     };
     let shell = null, groups = [], cur = '', limit = 300, last = null;
+    // 「上次登录时的条件」不隐藏 0 单时：这组条件本机缓存的所有页（原生页 fk#n 和预筛页 fk|exp#n）摊开去重
+    const lastRows = fk => { const seen = new Set(), out = []; for (const g of new Set([fk, scanKey(fk)])) for (let n = 1; pageCache.has(g + '#' + n); n++) for (const a of pageCache.get(g + '#' + n)) { const id = String(a.id); if (!seen.has(id) && !isBlocked(a)) { seen.add(id); out.push(a); } } return out; };
     const chipsOf = fk => {
       let b = {}; try { b = JSON.parse(fk.endsWith('|exp') ? fk.slice(0, -4) : fk); } catch (e) {}
       const f = {}; for (const x of b.attribute_filter || []) if (x && x.field) f[x.field.field_name] = x.field_value;
@@ -3106,18 +3094,19 @@
       for (const x of groups) for (const [id, r] of x.rows) if (favs[id] && !fav.rows.has(id)) { fav.rows.set(id, r); fav.ts = Math.max(fav.ts, x.ts); fav.t0 = Math.min(fav.t0, x.t0); }
       if (fav.rows.size) groups.unshift(fav);
       try { last = JSON.parse(localStorage.getItem('xtcols_lastview_v1') || 'null'); } catch (e) { last = null; }
+      if (last && last.fk) { const m = expMigrate(last.fk); if (m !== last.fk) last.fk = m.slice(0, -4); }   // v3.52 以前存的是带预筛的键
       if (last && last.fk) groups.unshift({ fk: '__last', rows: new Map([[0, 0]]), ts: 0, t0: Infinity });
       if (!groups.some(x => x.fk === cur)) cur = groups[0] ? (groups[0].fk === '__fav' && groups[1] ? groups[1].fk : groups[0].fk) : '';
     };
     const draw = () => {
       const wrap = shell && shell.querySelector('#xtc-wrap'); if (!wrap) return;
       const x = groups.find(g => g.fk === cur);
-      let bvL = null;
-      if (cur === '__last') { if (!reqTpl.has(last.fk)) { try { reqTpl.set(last.fk, { url: '', headers: {}, body: JSON.parse(last.fk) }); } catch (e) {} } view = { fk: last.fk, page: 1, limit: last.limit || 20 }; bvL = buildView(); }
-      let rows = bvL ? bvL.rows.slice() : x && cur !== '__last' ? [...x.rows.values()].filter(a => !isBlocked(a) && (!hideZero || a.orders > 0 || cur === '__fav')) : [];
+      let bvL = null, lastAll = null;
+      if (cur === '__last') { if (!reqTpl.has(last.fk)) { try { reqTpl.set(last.fk, { url: '', headers: {}, body: JSON.parse(last.fk) }); } catch (e) {} } view = { fk: last.fk, page: 1, limit: last.limit || 20 }; if (hideZero) bvL = buildView(); else lastAll = lastRows(last.fk); }   // 不隐藏 0 单：buildView 只会给登录时的原生当前页（离线是空的），直接摊开本机缓存的各页
+      let rows = bvL ? bvL.rows.slice() : lastAll ? lastAll.slice() : x && cur !== '__last' ? [...x.rows.values()].filter(a => !isBlocked(a) && (!hideZero || a.orders > 0 || cur === '__fav')) : [];
       if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir);
       if (mergeMx) { rows = groupMatrix(rows); if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir); }
-      shownRows = rows; authors = bvL ? bvL.rows.slice() : x ? [...x.rows.values()] : [];   // 右键菜单、悬浮卡片按 authors 找达人
+      shownRows = rows; authors = bvL ? bvL.rows.slice() : lastAll ? lastAll.slice() : x ? [...x.rows.values()] : [];   // 右键菜单、悬浮卡片按 authors 找达人
       const opts = groups.map((g, i) => `<option value="${i}"${g.fk === cur ? ' selected' : ''}>${esc(label(g.fk))}${g.fk === '__last' ? '' : `（${g.rows.size} 人，${md(g.t0)}${md(g.t0) !== md(g.ts) ? '~' + md(g.ts) : ''} 抓取）`}</option>`).join('');
       let scanL = '';   // 和登录时那行红字同一个公式（离线不会去扫，没扫完就写「已扫描」）
       if (bvL) { scanL = `（${bvL.done ? '扫描完成' : '已扫描'}${Math.max(bvL.scanned, bvL.done ? 0 : 1)}/${bvL.scanMax}页，有${bvL.good}个符合条件的达人）`;
@@ -3129,11 +3118,11 @@
       wrap.innerHTML = head + `<div id="xtc-bar">
           ${groups.length ? `<select id="xtc-nl-g" style="max-width:560px;height:32px">${opts}</select>` : ''}
           <label><input type="checkbox" id="xtc-zero" ${hideZero ? 'checked' : ''}> 隐藏近30天 0 单</label>
-          <button id="xtc-csv">导出 CSV</button>${Object.keys(blocked).length ? `<button>已屏蔽 ${Object.keys(blocked).length} 人</button>` : ''}
+          <button id="xtc-csv">导出 CSV</button>${Object.keys(blocked).length ? `<button id="xtc-blk">已屏蔽 ${Object.keys(blocked).length} 人</button>` : ''}
           <label title="名字开头相同、同 MCN/同头像/同报价的账号合并成一行"><input type="checkbox" id="xtc-mx" ${mergeMx ? 'checked' : ''}> 合并矩阵号</label>
           <span class="sum">未登录，显示的是本机缓存${x && cur !== '__last' ? `（${md(x.t0)} 抓取）` : ''}</span>
         </div><table id="xtc-table"><thead><tr>${COLS.map(c => `<th data-k="${c.k}" class="${c.nosort ? 'nosort' : ''}">${c.t}${sortKey === c.k ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead>
-        <tbody>${rows.length ? rows.slice(0, limit).map(rowHtml).join('').replace(/悬停名字后加载/g, '—') + (rows.length > limit ? `<tr><td colspan="8" style="text-align:center"><button id="xtc-nl-more">再显示 300 位（共 ${rows.length}）</button></td></tr>` : '') : `<tr><td colspan="8" class="xtc-sub">${groups.length ? '这组条件下没有近30天有单的达人' : '本机还没有扫描过的星图数据（登录后在短视频广场搜一次，会自动保存 30 天）'}</td></tr>`}</tbody></table>`;
+        <tbody>${rows.length ? rows.slice(0, limit).map(rowHtml).join('').replace(/悬停名字后加载/g, '—') + (rows.length > limit ? `<tr><td colspan="8" style="text-align:center"><button id="xtc-nl-more">再显示 300 位（共 ${rows.length}）</button></td></tr>` : '') : `<tr><td colspan="8" class="xtc-sub">${groups.length ? (lastAll ? '本机没有这组条件扫过的达人' : '这组条件下没有近30天有单的达人') : '本机还没有扫描过的星图数据（登录后在短视频广场搜一次，会自动保存 30 天）'}</td></tr>`}</tbody></table>`;
     };
     const show = async () => {
       await pcReady; build();
@@ -3150,14 +3139,15 @@
       shell.innerHTML = `<div class="nh"><span class="lo">巨量星图</span><div class="nv"><span>首页</span><span>我的星图 ▾</span><span>找灵感 ▾</span><span class="on">找达人 ▾</span><span>找活动 ▾</span><span>助投放 ▾</span><span>小星AI</span></div><span class="sp"></span><span class="nl"><span class="av"></span>未登录<button class="lg">登录</button></span></div>
         <div class="bd"><div class="tb">短视频广场</div><div id="xtc-wrap"></div></div>`;
       document.body.appendChild(shell);
-      draw();
+      draw(); offlineDraw = draw;   // 屏蔽/取消屏蔽、补查结果等触发的重画都画这一层
       shell.addEventListener('change', e => { const t = e.target;
         if (t.id === 'xtc-nl-g') { cur = (groups[+t.value] || {}).fk || ''; limit = 300; draw(); }
         else if (t.id === 'xtc-zero') { hideZero = t.checked; localStorage.setItem('xtcols_show_zero', hideZero ? '0' : '1'); draw(); }
         else if (t.id === 'xtc-mx') { mergeMx = t.checked; localStorage.setItem('xtcols_merge_mx', mergeMx ? '1' : '0'); draw(); } });
       shell.addEventListener('click', e => { const t = e.target;
-        if (t.classList.contains('lg')) { sessionStorage.setItem(SKIP, '1'); shell.remove(); shell = null; }   // 点「登录」露出星图原来的登录入口
+        if (t.classList.contains('lg')) { sessionStorage.setItem(SKIP, '1'); shell.remove(); shell = null; offlineDraw = null; }   // 点「登录」露出星图原来的登录入口
         else if (t.id === 'xtc-csv') exportCsv();
+        else if (t.id === 'xtc-blk') blockPanel(t);
         else if (t.id === 'xtc-nl-more') { limit += 300; draw(); }
         else if (t.closest && t.closest('tr.xtc-mx')) { const id = t.closest('tr.xtc-mx').dataset.gid; if (mxOpen.has(id)) mxOpen.delete(id); else mxOpen.add(id); draw(); }
         else { const th = t.closest && t.closest('#xtc-table th[data-k]'); if (th && !th.classList.contains('nosort')) { const k = th.dataset.k; if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = -1; } draw(); } } });
