@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.52
+// @version      3.53
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
 // @match        https://www.xingtu.cn/*
 // @match        https://huahuo.bilibili.com/*
+// @match        https://buyin.jinritemai.com/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -16,6 +17,90 @@
   // @grant none 下没有 GM_* 接口（GM 沙箱版的封装 v3.52 已删）：存储走 localStorage，请求走网页自己的 fetch；PW 就是网页 window
   const PW = typeof unsafeWindow !== 'undefined' && unsafeWindow ? unsafeWindow : window;
   if (PW.__xtCols) return; PW.__xtCols = true;
+  // ---------- v3.53 抖音精选联盟（百应）达人广场：手机排版（官方只有电脑版布局，手机上左菜单占半屏、内容挤出屏外）----------
+  // 只在手机、只在 /servicehall/daren-square 生效；星图/花火的功能都不在百应上跑。左菜单收进「☰」抽屉，去掉 1280/1024/1184 最小宽度，
+  // 表格保留左侧达人信息列、数据列左右滑；顺手关掉「建议用 PC 访问」弹窗。样式按 html.xtc-by 作用域，离开达人广场即撤掉
+  if (/(^|\.)buyin\.jinritemai\.com$/.test(location.hostname)) {
+    const mob = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
+    if (!mob) return;
+    const BY_CSS = `html.xtc-by #mobileModal{display:none!important}
+html.xtc-by,html.xtc-by body{overflow-x:hidden!important;min-width:0!important}
+/* 顶栏：导航横向滑动，右侧账号区收起名字 */
+html.xtc-by .header-wrap .header{padding:0 4px 0 44px!important;min-width:0!important}
+html.xtc-by .header-wrap .logo{min-width:0!important;width:96px!important;flex:none!important}
+html.xtc-by .header-wrap .logo img{width:96px!important;height:auto!important}
+html.xtc-by .header-wrap ul.auxo-menu-root{flex:1 1 auto!important;min-width:0!important;overflow-x:auto!important;scrollbar-width:none}
+html.xtc-by .header-wrap ul.auxo-menu-root>li{padding:0 8px!important}
+html.xtc-by .header-wrap .auxo-space.auxo-space-horizontal{flex:none!important;gap:0!important}
+html.xtc-by .header-wrap .auxo-divider,html.xtc-by .btn-item-role-exchange-name{display:none!important}
+/* 主体：去掉 1280/1024/1184 的最小宽度，左侧菜单改成抽屉 */
+html.xtc-by .buyin-content-base-max-screen{min-width:0!important;width:100%!important;padding:0!important}
+html.xtc-by .buyin-content-base-max-screen>div{padding:0!important;width:100%!important}
+html.xtc-by .auxo-layout-has-sider{width:100%!important}
+html.xtc-by aside.auxo-layout-sider{transform:translateX(-110%);transition:transform .2s;z-index:1001!important;left:0!important;top:64px!important;height:calc(100% - 64px)!important;box-shadow:2px 0 12px rgba(0,0,0,.15)}
+html.xtc-by.xtc-by-nav aside.auxo-layout-sider{transform:none}
+html.xtc-by.xtc-by-nav::after{content:'';position:fixed;inset:64px 0 0 0;background:rgba(0,0,0,.35);z-index:1000}
+html.xtc-by .content-layout-has-nav{width:100%!important;margin:0!important;padding:0!important}
+html.xtc-by .content-container{min-width:0!important;width:100%!important;margin:0!important;left:0!important;padding:8px!important;box-sizing:border-box}
+#xtc-by-btn{position:fixed;left:6px;top:14px;z-index:1002;width:34px;height:34px;border-radius:8px;border:1px solid #e5e6eb;background:#fff;font-size:18px;line-height:32px;text-align:center;color:#1f2329;padding:0}
+/* 达人广场内容 */
+html.xtc-by .daren-square-container{min-width:0!important;max-width:none!important;width:100%!important}
+html.xtc-by .square-container{min-width:0!important;width:100%!important;box-sizing:border-box;padding:12px!important;margin-bottom:8px!important}
+html.xtc-by .square-container>.flex{flex-wrap:wrap!important}
+html.xtc-by .square-container>.flex>div:first-child{width:100%!important;min-width:0!important}
+html.xtc-by .aurora-tabs-nav-wrap{overflow-x:auto!important;scrollbar-width:none}
+html.xtc-by .aurora-tabs-nav-list{flex:none!important}
+html.xtc-by .aurora-tabs-tab{margin:0 0 0 16px!important;padding:6px 0!important}
+html.xtc-by .aurora-tabs-tab:first-child{margin-left:0!important}
+html.xtc-by .aurora-select-auto-complete{width:100%!important}
+html.xtc-by .tab-right-content{margin:8px 0 0!important}
+html.xtc-by .square-filter-item{margin-bottom:8px!important}
+html.xtc-by .square-filter-item .aurora-form-item-label{padding-bottom:4px!important}
+html.xtc-by .square-container>div:first-child{flex-wrap:wrap!important;height:auto!important}
+html.xtc-by .square-container>div:first-child>div{min-width:0!important;max-width:100%!important}
+html.xtc-by .quick-filter-button-enums{display:flex!important;align-items:flex-start}
+html.xtc-by .quick-filter-button-enums-wrapper{flex:1 1 auto!important;min-width:0!important}
+html.xtc-by .quick-filter-button-enums-content{display:flex!important;flex-wrap:wrap!important;gap:6px}
+html.xtc-by .quick-filter-button-enums-content>.aurora-btn{margin:0!important;padding:0 10px!important}
+html.xtc-by .quick-filter-button-enums-btn{flex:none!important;margin-left:6px!important}
+/* 表格：左边达人信息固定，数据列左右滑 */
+html.xtc-by .select_peoples_table{margin:0 -12px!important}
+html.xtc-by .square-table-section{width:100%!important}
+html.xtc-by .square-table-section col:nth-child(2){width:168px!important;min-width:168px!important}
+html.xtc-by .square-table-section col:nth-child(n+3){width:96px!important;min-width:96px!important}
+html.xtc-by .square-table-section col:last-child{width:84px!important}
+html.xtc-by .square-table-section table{min-width:0!important;width:max-content!important}
+html.xtc-by .square-table-section .aurora-table-cell{padding:8px 6px!important;font-size:12px!important}
+html.xtc-by .square-table-section .aurora-table-cell-fix:last-child{position:static!important}`;
+    let root = null, btn = null;
+    const boot = () => {   // document-start 时根节点可能还没生成：等它出现再挂样式
+      root = document.documentElement; if (!root) return setTimeout(boot, 30);
+      const st = document.createElement('style'); st.id = 'xtc-by-css'; st.textContent = BY_CSS; root.appendChild(st);
+      sync(); setInterval(sync, 800);   // 单页应用切路由不刷新页面，定时对一下路径（只做类名切换，开销可忽略）
+    };
+    const closeNav = () => root.classList.remove('xtc-by-nav');
+    const sync = () => {
+      const on = /\/servicehall\/daren-square/.test(location.pathname);
+      root.classList.toggle('xtc-by', on);
+      if (!on) { closeNav(); if (btn) btn.style.display = 'none'; return; }
+      if (!btn && document.body) {
+        btn = document.createElement('button'); btn.id = 'xtc-by-btn'; btn.type = 'button'; btn.textContent = '☰'; btn.title = '菜单';
+        btn.addEventListener('click', e => { e.stopPropagation(); root.classList.toggle('xtc-by-nav'); });
+        document.body.appendChild(btn);
+      }
+      if (btn) btn.style.display = '';
+      const ok = document.querySelector('#mobileModal .mobile-modal-footer');   // 「建议您使用 PC 谷歌浏览器访问」→ 替用户点「我知道了」
+      if (ok && ok.offsetParent !== null) ok.click();
+    };
+    document.addEventListener('click', e => {   // 抽屉开着：点外面关；点了菜单项也收起（等页面切换）
+      if (!root || !root.classList.contains('xtc-by-nav')) return;
+      const side = e.target.closest && e.target.closest('aside.auxo-layout-sider');
+      if (!side) { closeNav(); return; }
+      if (e.target.closest('.auxo-menu-item')) setTimeout(closeNav, 250);
+    }, true);
+    boot();
+    return;
+  }
   const SECRET_GH = 'xtcols_gh';   // GitHub 令牌（只有 gist 权限）存本设备 localStorage
   const ghTok = () => localStorage.getItem(SECRET_GH) || '';
   // v3.45：localStorage 写满（约 5MB）时以前静默失败，收藏/屏蔽/标签点了却没存上。现在先清缓存类数据再重试，仍失败就提示一次
@@ -43,7 +128,7 @@
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.52';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.53';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
