@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.55
+// @version      3.56
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -158,9 +158,47 @@ html.xtc-by [class*="history-content-item___"] [class*="content-data___"]>div:la
 html.xtc-by [class*="daren-cell"] .aurora-card-body>div{display:flex!important;gap:8px!important}
 html.xtc-by [class*="daren-cell"] .aurora-card-body>div>div:first-child{width:44px!important;min-width:44px!important;max-width:44px!important;margin:0!important;flex:none!important}
 html.xtc-by [class*="daren-cell"] .aurora-card-body>div>div:nth-child(2){flex:1 1 auto!important;min-width:0!important;margin:0!important}
-html.xtc-by .square-table-section .aurora-table-cell-fix-left{padding-left:4px!important}`;
+html.xtc-by .square-table-section .aurora-table-cell-fix-left{padding-left:4px!important}
+/* ===== v3.56 达人主页其他标签页（场景/粉丝/带货分析、评价详情）===== */
+html.xtc-by .live-board-v2>*,html.xtc-by .live-board-v2 .content-block{min-width:0!important;max-width:100%!important;width:auto!important;box-sizing:border-box}
+html.xtc-by .live-board-v2 .content-block{margin:10px 0 0!important;padding:12px!important;border-radius:10px!important}
+html.xtc-by .live-board-v2{overflow-x:hidden!important}
+html.xtc-by .data-overview-core{flex-wrap:wrap!important;gap:10px 0;height:auto!important}
+html.xtc-by .data-overview-core__item{width:50%!important;min-width:0!important;flex:none!important;margin:0!important;padding:0!important}
+html.xtc-by .data-overview-core__item .data-overview-dashboard-items-item{min-width:0!important;padding-left:6px!important}
+html.xtc-by .data-overview-dashboard-items-item__newValue{font-size:18px!important}
+html.xtc-by .data-overview-dashboard-items-item__newValue span[style*="nowrap"]{white-space:normal!important}
+html.xtc-by .data-overview-panels{flex-direction:column!important;gap:12px;height:auto!important}
+html.xtc-by .data-overview-panel{width:100%!important;min-width:0!important;padding:0!important;border:0!important}
+html.xtc-by .data-overview-panel__content{width:auto!important;padding:0!important}
+html.xtc-by .data-overview-dashboard-items{flex-wrap:wrap!important;height:auto!important;width:auto!important}
+html.xtc-by .data-overview-dashboard-items>.data-overview-dashboard-items-item{width:33.33%!important;min-width:0!important;flex:none!important;height:auto!important;padding:6px 4px 6px 0!important;box-sizing:border-box}
+html.xtc-by .data-overview-dashboard-items-item__label{white-space:normal!important;height:auto!important;line-height:16px!important;font-size:12px!important}
+html.xtc-by [class*="key-data___"]{width:100%!important}
+html.xtc-by [class*="key-data-desc"]{width:auto!important;flex-wrap:wrap}
+html.xtc-by .live-board-v2 .auxo-table-wrapper,html.xtc-by .live-board-v2 .aurora-table-wrapper{max-width:100%;overflow-x:auto!important}
+html.xtc-by .live-board-v2 .auxo-table-content,html.xtc-by .live-board-v2 .aurora-table-content,html.xtc-by .live-board-v2 .auxo-table-container,html.xtc-by .live-board-v2 .aurora-table-container{overflow-x:auto!important}
+html.xtc-by .his-comment-overview-allrating,html.xtc-by .his-comment-overview-rating{flex-wrap:wrap!important;height:auto!important;width:100%!important}
+html.xtc-by .his-comment-overview-rating .rating-seperator{display:none!important}
+html.xtc-by .his-comment-other-rating{flex-direction:column!important;align-items:flex-start!important;width:100%!important;height:auto!important;padding:6px 0 0!important}
+html.xtc-by .his-comment-other-rating .daren-profile__score_progress{width:100%!important;margin:2px 0!important}
+html.xtc-by .his-comment-category-wrapper{flex-wrap:wrap!important;height:auto!important;width:auto!important}
+html.xtc-by .his-comment-category{flex-wrap:wrap!important;width:auto!important}
+html.xtc-by .his-comment-card-shop{max-width:100%!important;width:auto!important}
+html.xtc-by [class*="productName___"]{max-width:100%!important;white-space:normal!important;text-align:left;height:auto!important}
+/* 手机上点历史视频：官方「鼠标悬停预览」浮窗(z1030)会叠在大播放器(z1000)上面 → 不显示 */
+html.xtc-by .video-popover-overlay{display:none!important}
+/* 场景分析、粉丝分析是宽屏图表/表格：不硬压，保持原排版、在卡片里左右滑（压窄会竖排叠字，且官方一改版就乱） */
+html.xtc-by .live-board-v2>div:not(.board-tabs):not(.content-box):not(.sell-analysis):not(:has(.his-comment-overview)),html.xtc-by .live-board-v2>.content-box:has(>.fans-analysis){overflow-x:auto!important;-webkit-overflow-scrolling:touch;background:#fff;border-radius:10px;margin-top:10px!important}
+html.xtc-by .live-board-v2>div:not(.board-tabs):not(.content-box):not(.sell-analysis):not(:has(.his-comment-overview))>*,html.xtc-by .live-board-v2>.content-box>.fans-analysis{min-width:760px!important}
+html.xtc-by .live-board-v2>.content-box:has(>.fans-analysis)>.tabs{min-width:0!important;overflow-x:auto}
+/* 评价详情：评论卡片网格 → 单列 */
+html.xtc-by .his-comment-content{min-width:0!important;width:100%!important}
+html.xtc-by .his-comment-display{grid-template-columns:1fr!important;width:100%!important;gap:10px!important}
+html.xtc-by .his-comment-card-shop{width:100%!important;max-width:100%!important}
+html.xtc-by .his-comment-card-shop .his-comment-card{width:auto!important;margin:0!important}`;
     let root = null, btn = null, pfResized = false;
-    const fltLabel = () => { const fb = document.getElementById('xtc-by-flt'); if (fb) fb.innerHTML = root.classList.contains('xtc-by-flt') ? '<span>收起筛选</span><b>▲</b>' : '<span>筛选（主推类目 / 内容类型 / 带货数据 / 达人信息）</span><b>▼</b>'; };
+    const fltLabel = () => { const fb = document.getElementById('xtc-by-flt'); if (fb) fb.innerHTML = root.classList.contains('xtc-by-flt') ? '<span>收起筛选</span><b>▲</b>' : '<span>筛选条件</span><b>▼</b>'; };
     const boot = () => {   // document-start 时根节点可能还没生成：等它出现再挂样式
       root = document.documentElement; if (!root) return setTimeout(boot, 30);
       const st = document.createElement('style'); st.id = 'xtc-by-css'; st.textContent = BY_CSS; root.appendChild(st);
@@ -194,6 +232,7 @@ html.xtc-by .square-table-section .aurora-table-cell-fix-left{padding-left:4px!i
       if (!side) { closeNav(); return; }
       if (e.target.closest('.auxo-menu-item')) setTimeout(closeNav, 250);
     }, true);
+    document.addEventListener('play', e => { if (e.target.closest && e.target.closest('.video-popover-overlay') && root && root.classList.contains('xtc-by')) e.target.pause(); }, true);   // 隐藏的悬停预览浮窗别在后台出声
     boot();
     return;
   }
@@ -224,7 +263,7 @@ html.xtc-by .square-table-section .aurora-table-cell-fix-left{padding-left:4px!i
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.55';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.56';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
