@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.54
+// @version      3.55
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -18,7 +18,7 @@
   const PW = typeof unsafeWindow !== 'undefined' && unsafeWindow ? unsafeWindow : window;
   if (PW.__xtCols) return; PW.__xtCols = true;
   // ---------- v3.53 抖音精选联盟（百应）达人广场：手机排版（官方只有电脑版布局，手机上左菜单占半屏、内容挤出屏外）----------
-  // 只在手机、只在 /servicehall/daren-square 生效；星图/花火的功能都不在百应上跑。左菜单收进「☰」抽屉，去掉 1280/1024/1184 最小宽度，
+  // 只在手机、只在达人广场 /servicehall/daren-square 和达人主页 /servicehall/daren-profile 生效；星图/花火的功能都不在百应上跑。左菜单收进「☰」抽屉，去掉 1280/1024/1184 最小宽度，
   // 表格保留左侧达人信息列、数据列左右滑；顺手关掉「建议用 PC 访问」弹窗。样式按 html.xtc-by 作用域，离开达人广场即撤掉
   if (/(^|\.)buyin\.jinritemai\.com$/.test(location.hostname)) {
     const mob = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
@@ -66,7 +66,7 @@ html.xtc-by .quick-filter-button-enums-btn{flex:none!important;margin-left:6px!i
 /* 表格：左边达人信息固定，数据列左右滑 */
 html.xtc-by .select_peoples_table{margin:0 -12px!important}
 html.xtc-by .square-table-section{width:100%!important}
-html.xtc-by .square-table-section col:nth-child(2){width:168px!important;min-width:168px!important}
+html.xtc-by .square-table-section col:nth-child(2){width:260px!important;min-width:260px!important}
 html.xtc-by .square-table-section col:nth-child(n+3){width:96px!important;min-width:96px!important}
 html.xtc-by .square-table-section col:last-child{width:84px!important}
 html.xtc-by .square-table-section table{min-width:0!important;width:max-content!important}
@@ -75,8 +75,92 @@ html.xtc-by .square-table-section .aurora-table-cell-fix:last-child{position:sta
 /* 达人名字和等级/黑马徽章同一行放不下时，徽章换到下一行（以前名字被挤成一字一行） */
 html.xtc-by [class*="daren-cell"] div:has(> div > [class*="title___"]){display:flex!important;flex-wrap:wrap!important;align-items:center;gap:2px 6px}
 html.xtc-by [class*="daren-cell"] div:has(> [class*="title___"]){flex:0 1 auto!important;min-width:0!important;max-width:100%}
-html.xtc-by [class*="daren-cell"] [class*="title___"]{white-space:normal!important;word-break:break-all;overflow:visible!important}`;
-    let root = null, btn = null;
+html.xtc-by [class*="daren-cell"] [class*="title___"]{white-space:normal!important;word-break:break-all;overflow:visible!important}
+/* ===== v3.55 广场紧凑化：筛选收进按钮、字号间距按手机 ===== */
+html.xtc-by .quick-filter{display:none!important}
+html.xtc-by.xtc-by-flt .quick-filter{display:block!important}
+#xtc-by-flt{display:flex;align-items:center;justify-content:space-between;width:100%;margin:10px 0 0;padding:8px 12px;border:1px solid #e5e6eb;border-radius:8px;background:#f7f8fa;color:#1f2329;font-size:14px;line-height:20px}
+#xtc-by-flt b{font-weight:500;color:#1966ff}
+html.xtc-by .square-container{padding:10px 12px!important;border-radius:10px!important}
+html.xtc-by .aurora-tabs-tab,html.xtc-by .aurora-tabs-tab .mt-4{font-size:15px!important}
+html.xtc-by .aurora-tabs-nav{margin-bottom:6px!important}
+html.xtc-by .square-container>.flex>div:first-child>div:nth-child(2){padding-top:4px!important;height:auto!important}
+html.xtc-by .tab-right-content{display:none!important}
+html.xtc-by .square-filter-item .aurora-form-item-label label{font-size:13px!important;height:auto!important}
+html.xtc-by .quick-filter-button-enums-content>.aurora-btn{height:28px!important;font-size:13px!important}
+html.xtc-by .desc-text{font-size:12px!important;margin:4px 0!important}
+html.xtc-by .square-table-section .aurora-table-cell{font-size:13px!important}
+html.xtc-by [class*="daren-cell"] [class*="title___"]{font-size:14px!important;font-weight:500}
+html.xtc-by [class*="daren-cell"] .img-default-wrapper{width:44px!important;height:44px!important;min-width:44px!important}
+html.xtc-by [class*="daren-cell"] .aurora-card-body{padding:4px 0!important}
+html.xtc-by [class*="daren-cell"] .aurora-tag{font-size:11px!important;line-height:18px!important;padding:0 4px!important;margin:2px 4px 0 0!important}
+html.xtc-by [class*="daren-cell"] ._daren-cell-desc{font-size:12px!important}
+html.xtc-by .daren_info_rec_new_reason{font-size:12px!important}
+/* ===== v3.55 达人主页：左资料卡 + 右 1040 数据面板 → 单列 ===== */
+html.xtc-by .daren-profile-v2{flex-direction:column!important;min-width:0!important;width:100%!important;gap:10px}
+html.xtc-by .daren-profile-v2>[class*="block-item"]{display:none!important}
+html.xtc-by .daren-profile-v2>[class*="info-wrapper"]{position:static!important;width:100%!important;min-width:0!important;height:auto!important;overflow:visible!important}
+html.xtc-by .daren-profile-v2 [class*="info-card___"]{width:100%!important;min-width:0!important;margin-bottom:10px!important;border-radius:10px!important}
+html.xtc-by .daren-profile-v2 [class*="info-card___"]>div{width:100%!important}
+html.xtc-by .live-board-v2{min-width:0!important;width:100%!important;flex-direction:column!important;margin:0!important}
+html.xtc-by .live-board-v2 .board-tabs{min-width:0!important;width:100%!important;flex-wrap:wrap!important;height:auto!important;top:64px!important;z-index:5;padding:0 8px!important}
+html.xtc-by .live-board-v2 .board-tabs .auxo-tabs-nav-wrap{overflow-x:auto!important;padding:0!important}
+html.xtc-by .live-board-v2 .board-tabs .auxo-tabs-tab{margin:0 14px 0 0!important}
+html.xtc-by .live-board-v2 .board-tabs>.flex{flex-wrap:wrap;gap:6px;padding:4px 0 8px}
+html.xtc-by .live-board-v2 .content-box{width:100%!important;min-width:0!important;margin:10px 0 0!important;border-radius:10px!important}
+html.xtc-by .live-board-v2 .content-box>div{padding:12px!important;width:auto!important}
+html.xtc-by .live-board-v2 .card-title{flex-wrap:wrap!important;height:auto!important;gap:6px}
+html.xtc-by .live-board-v2 .card-title-more{flex-wrap:wrap!important;gap:6px}
+html.xtc-by [class*="match-data___"]{flex-wrap:wrap!important;height:auto!important;gap:4px 12px;padding:10px!important}
+html.xtc-by [class*="match-data___"]>.auxo-space[style*="absolute"],html.xtc-by [class*="match-data___"]>.auxo-space:first-child{position:static!important}
+html.xtc-by [class*="detail-data___"]{flex-direction:column!important;gap:10px}
+html.xtc-by [class*="detail-data___"]>div{width:100%!important;min-width:0!important;overflow:hidden}
+html.xtc-by [class*="history-content___"]{grid-template-columns:1fr 1fr!important;gap:8px!important}
+html.xtc-by [class*="history-content-item___"]{width:auto!important;min-width:0!important}
+html.xtc-by [class*="history-content-item___"] img{max-width:100%}
+html.xtc-by [class*="ring-container___"]{flex-direction:column!important;height:auto!important}
+html.xtc-by [class*="ring-container-item___"]{width:100%!important;min-width:0!important;overflow:hidden}
+html.xtc-by [class*="ring-container-title___"]{height:auto!important}
+html.xtc-by [class*="fans-data___"]{flex-wrap:wrap!important;height:auto!important}
+html.xtc-by [class*="fans-data___"]>.auxo-space{width:50%!important;margin:4px 0!important}
+/* 多选框列压窄（官方表格列宽内部算好，直接隐藏会错位） */
+html.xtc-by .square-table-section col:first-child{width:32px!important;min-width:32px!important}
+html.xtc-by .square-table-section .aurora-table-selection-column{padding:8px 4px!important}
+html.xtc-by [class*="daren-cell"] .aurora-tag{display:inline-block!important}
+/* 达人主页细节：顶栏白底；数据块数字并排 + 明细改成小标签（去掉只有 3 个点的雷达图）；历史内容单列；类目切换另起一行 */
+html.xtc-by header.header-wrap,html.xtc-by header.header-wrap .header{background:#fff!important}
+html.xtc-by [class*="detail-data___"]>div{height:auto!important;padding:12px!important;border:1px solid #f0f1f2;border-radius:8px;box-sizing:border-box}
+html.xtc-by [class*="detail-data-container___"]{position:static!important;max-width:none!important;display:grid!important;grid-template-columns:1fr 1fr;column-gap:12px;height:auto!important}
+html.xtc-by [class*="detail-data-container___"]>.card-title{grid-column:1/-1;margin-bottom:6px}
+html.xtc-by [class*="detail-data-container___"]>div:nth-child(4){display:none!important}
+html.xtc-by [class*="detail-data-container___"]>div:nth-child(2){grid-column:1;grid-row:2}
+html.xtc-by [class*="detail-data-container___"]>div:nth-child(3){grid-column:1;grid-row:3}
+html.xtc-by [class*="detail-data-container___"]>div:nth-child(5){grid-column:2;grid-row:2}
+html.xtc-by [class*="detail-data-container___"]>div:nth-child(6){grid-column:2;grid-row:3}
+html.xtc-by [class*="detail-data-container___"] [class*="detail-data-num___"]{font-size:20px!important;line-height:26px!important}
+html.xtc-by [class*="detail-data___"] [class*="detail-data-chart___"]{display:none!important}
+html.xtc-by [class*="detail-data-chart-label___"]{position:static!important;display:flex!important;flex-wrap:wrap;gap:6px;margin-top:10px;width:auto!important;height:auto!important}
+html.xtc-by [class*="detail-data-chart-label___"]>div{position:static!important;display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:4px 8px;background:#f7f8fa;border-radius:6px;width:auto!important;height:auto!important;font-size:12px}
+html.xtc-by [class*="detail-data-chart-label___"]>div br{display:none}
+html.xtc-by [class*="detail-data-chart-label___"] [class*="label___"]{font-weight:500;color:#1f2329}
+html.xtc-by [class*="history-content___"]{grid-template-columns:1fr!important}
+html.xtc-by [class*="history-content-item___"]{padding:10px!important;overflow:hidden}
+html.xtc-by [class*="history-content-item___"] [class*="content-data___"]{flex:1 1 auto;min-width:0}
+html.xtc-by [class*="history-content-item___"] [class*="content-data___"]>div:first-child{max-width:none!important}
+html.xtc-by [class*="history-content-item___"]>.mt-12{min-width:0;overflow:hidden}
+html.xtc-by [class*="history-content-item___"]>.mt-12 *{min-width:0}
+html.xtc-by [class*="history-content-item___"]>.mt-12>div:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.xtc-by [class*="ring-container-title___"] [class*="radio-group___"]{position:static!important;float:none!important;display:flex!important;margin:6px 0!important;transform:none!important}
+html.xtc-by [class*="fans-data___"]>.auxo-space{width:100%!important}
+html.xtc-by [class*="detail-data-chart-label___"]>div{inset:auto!important;transform:none!important;margin:0!important;left:auto!important;top:auto!important;right:auto!important;bottom:auto!important}
+html.xtc-by [class*="detail-data-container___"]::before,html.xtc-by [class*="detail-data-container___"]::after,html.xtc-by [class*="detail-data___"]>div::before,html.xtc-by [class*="detail-data___"]>div::after{display:none!important}
+html.xtc-by [class*="history-content-item___"] [class*="content-data___"]>div:last-child{gap:6px 16px!important}
+html.xtc-by [class*="daren-cell"] .aurora-card-body>div{display:flex!important;gap:8px!important}
+html.xtc-by [class*="daren-cell"] .aurora-card-body>div>div:first-child{width:44px!important;min-width:44px!important;max-width:44px!important;margin:0!important;flex:none!important}
+html.xtc-by [class*="daren-cell"] .aurora-card-body>div>div:nth-child(2){flex:1 1 auto!important;min-width:0!important;margin:0!important}
+html.xtc-by .square-table-section .aurora-table-cell-fix-left{padding-left:4px!important}`;
+    let root = null, btn = null, pfResized = false;
+    const fltLabel = () => { const fb = document.getElementById('xtc-by-flt'); if (fb) fb.innerHTML = root.classList.contains('xtc-by-flt') ? '<span>收起筛选</span><b>▲</b>' : '<span>筛选（主推类目 / 内容类型 / 带货数据 / 达人信息）</span><b>▼</b>'; };
     const boot = () => {   // document-start 时根节点可能还没生成：等它出现再挂样式
       root = document.documentElement; if (!root) return setTimeout(boot, 30);
       const st = document.createElement('style'); st.id = 'xtc-by-css'; st.textContent = BY_CSS; root.appendChild(st);
@@ -84,8 +168,9 @@ html.xtc-by [class*="daren-cell"] [class*="title___"]{white-space:normal!importa
     };
     const closeNav = () => root.classList.remove('xtc-by-nav');
     const sync = () => {
-      const on = /\/servicehall\/daren-square/.test(location.pathname);
+      const sq = /\/servicehall\/daren-square/.test(location.pathname), pf = /\/servicehall\/daren-profile/.test(location.pathname), on = sq || pf;
       root.classList.toggle('xtc-by', on);
+      if (!pf) pfResized = false;
       if (!on) { closeNav(); if (btn) btn.style.display = 'none'; return; }
       if (!btn && document.body) {
         btn = document.createElement('button'); btn.id = 'xtc-by-btn'; btn.type = 'button'; btn.textContent = '☰'; btn.title = '菜单';
@@ -93,6 +178,13 @@ html.xtc-by [class*="daren-cell"] [class*="title___"]{white-space:normal!importa
         document.body.appendChild(btn);
       }
       if (btn) btn.style.display = '';
+      const qf = sq && document.querySelector('.quick-filter');   // 筛选区收进「筛选」按钮，第一屏直接看到达人
+      if (qf && !document.getElementById('xtc-by-flt')) {
+        const fb = document.createElement('button'); fb.id = 'xtc-by-flt'; fb.type = 'button';
+        fb.addEventListener('click', () => { root.classList.toggle('xtc-by-flt'); fltLabel(); });
+        qf.parentNode.insertBefore(fb, qf); fltLabel();
+      }
+      if (pf && !pfResized && document.querySelector('.live-board-v2')) { pfResized = true; setTimeout(() => PW.dispatchEvent(new Event('resize')), 300); }   // 改成单列后让图表按新宽度重画
       const ok = document.querySelector('#mobileModal .mobile-modal-footer');   // 「建议您使用 PC 谷歌浏览器访问」→ 替用户点「我知道了」
       if (ok && ok.offsetParent !== null) ok.click();
     };
@@ -132,7 +224,7 @@ html.xtc-by [class*="daren-cell"] [class*="title___"]{white-space:normal!importa
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.54';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.55';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
