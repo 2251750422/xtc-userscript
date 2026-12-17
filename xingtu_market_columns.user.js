@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.57
+// @version      3.58
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -210,7 +210,30 @@ html.xtc-by [class*="daren-cell"] [class*="title___"]{font-size:13px!important;l
 html.xtc-by [class*="daren-cell"] ._daren-cell-desc{font-size:11px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 html.xtc-by [class*="daren-cell"] .aurora-tag{font-size:10.5px!important;line-height:16px!important;padding:0 3px!important;margin:2px 3px 0 0!important}
 html.xtc-by .daren_info_rec_new_reason{font-size:11px!important}
-html.xtc-by .square-table-section .aurora-table-cell{padding:6px 4px!important}`;
+html.xtc-by .square-table-section .aurora-table-cell{padding:6px 4px!important}
+/* ===== v3.58 达人广场卡片版：官方表格挪到屏幕外（保留，用于加载下一页），插件画卡片 ===== */
+html.xtc-by-sq .select_peoples_table{position:absolute!important;left:-9999px!important;top:0!important;width:400px!important;height:700px!important;overflow:hidden!important;visibility:hidden!important;pointer-events:none!important}
+html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!important;overflow:hidden!important}
+#xtc-by-cards{display:flex;flex-direction:column;gap:10px;margin:6px 0 0}
+.xtc-bc{background:#fff;border:1px solid #eef0f3;border-radius:12px;padding:12px;box-shadow:0 1px 3px rgba(0,0,0,.04);cursor:pointer}
+.xtc-bc:active{background:#f7f8fa}
+.xtc-bc-h{display:flex;gap:10px;align-items:flex-start}
+.xtc-bc-av{width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none;background:#f2f3f5}
+.xtc-bc-hi{flex:1;min-width:0}
+.xtc-bc-n{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;line-height:20px}
+.xtc-bc-n b{font-size:15px;font-weight:600;color:#1f2329;word-break:break-all}
+.xtc-bc-n i{font-style:normal;font-size:11px;line-height:16px;padding:0 5px;border-radius:4px}
+.xtc-bc-lv{background:#fbf0e4;color:#a0672d}
+.xtc-bc-dh{background:#f3eefe;color:#6f42c1}
+.xtc-bc-s{font-size:12px;color:#8f959e;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xtc-bc-t{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.xtc-bc-t span{font-size:11px;line-height:17px;padding:0 5px;border-radius:4px;border:1px solid #d6e4ff;color:#1966ff;background:#f5f8ff}
+.xtc-bc-t span.g{border-color:#c9ebd2;color:#1a9b46;background:#f3fbf5}
+.xtc-bc-g{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 6px;margin-top:10px;padding-top:10px;border-top:1px dashed #eef0f3}
+.xtc-bc-g div{min-width:0}
+.xtc-bc-g em{display:block;font-style:normal;font-size:11px;color:#8f959e;line-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xtc-bc-g strong{display:block;font-size:14px;font-weight:600;color:#1f2329;line-height:20px;margin-top:1px;word-break:break-all}
+.xtc-bc-empty,#xtc-by-more{text-align:center;color:#8f959e;font-size:12px;padding:14px 0}`;
     let root = null, btn = null, pfResized = false;
     const fltLabel = () => { const fb = document.getElementById('xtc-by-flt'); if (fb) fb.innerHTML = root.classList.contains('xtc-by-flt') ? '<span>收起筛选</span><b>▲</b>' : '<span>筛选条件</span><b>▼</b>'; };
     const boot = () => {   // document-start 时根节点可能还没生成：等它出现再挂样式
@@ -221,7 +244,7 @@ html.xtc-by .square-table-section .aurora-table-cell{padding:6px 4px!important}`
     const closeNav = () => root.classList.remove('xtc-by-nav');
     const sync = () => {
       const sq = /\/servicehall\/daren-square/.test(location.pathname), pf = /\/servicehall\/daren-profile/.test(location.pathname), on = sq || pf;
-      root.classList.toggle('xtc-by', on);
+      root.classList.toggle('xtc-by', on); root.classList.toggle('xtc-by-sq', sq);
       if (!pf) pfResized = false;
       if (!on) { closeNav(); if (btn) btn.style.display = 'none'; return; }
       if (!btn && document.body) {
@@ -237,6 +260,7 @@ html.xtc-by .square-table-section .aurora-table-cell{padding:6px 4px!important}`
         qf.parentNode.insertBefore(fb, qf); fltLabel();
       }
       if (pf && !pfResized && document.querySelector('.live-board-v2')) { pfResized = true; setTimeout(() => PW.dispatchEvent(new Event('resize')), 300); }   // 改成单列后让图表按新宽度重画
+      if (sq) cardsDraw();
       const ok = document.querySelector('#mobileModal .mobile-modal-footer');   // 「建议您使用 PC 谷歌浏览器访问」→ 替用户点「我知道了」
       if (ok && ok.offsetParent !== null) ok.click();
     };
@@ -247,6 +271,105 @@ html.xtc-by .square-table-section .aurora-table-cell{padding:6px 4px!important}`
       if (e.target.closest('.auxo-menu-item')) setTimeout(closeNav, 250);
     }, true);
     document.addEventListener('play', e => { if (e.target.closest && e.target.closest('.video-popover-overlay') && root && root.classList.contains('xtc-by')) e.target.pause(); }, true);   // 隐藏的悬停预览浮窗别在后台出声
+    // ---- v3.58 达人广场卡片版：官方表格在手机上「达人信息」和数据列抢宽度，怎么排都要左右滑 → 插件自己画卡片 ----
+    // 数据只用页面自己请求回来的 search_feed_author（不额外发请求）；官方表格挪到屏幕外但保留，滑到底时替它滚到底，由官方照常加载下一页
+    const CARD = { list: [], type: 1, more: false, total: 0, loading: false, ver: 0 };
+    const FEED_RE = /\/square\/search_feed_author/;
+    const onFeed = (body, text) => {
+      let req = {}, j = null;
+      try { req = typeof body === 'string' ? JSON.parse(body) : {}; } catch (e) {}
+      try { j = JSON.parse(text); } catch (e) {}
+      CARD.loading = false;
+      if (!j || j.code !== 0 || !j.data) return;
+      const page = +req.page || 1;
+      if (page === 1 || req.refresh) CARD.list = [];
+      CARD.type = +req.type || 1;
+      CARD.list.push(...(j.data.list || []));
+      CARD.more = !!j.data.has_more; CARD.total = +j.data.total || 0; CARD.ver++;
+      setTimeout(cardsDraw, 0);
+    };
+    {   // 网页自己的 fetch / XHR 加个旁听（只读响应，不改请求）
+      const XO = PW.XMLHttpRequest && PW.XMLHttpRequest.prototype;
+      if (XO && !XO.__xtcBy) {
+        XO.__xtcBy = true;
+        const op = XO.open, sd = XO.send;
+        XO.open = function (m, u) { this.__xtcU = String(u || ''); return op.apply(this, arguments); };
+        XO.send = function (b) {
+          if (FEED_RE.test(this.__xtcU || '')) { CARD.loading = true; this.addEventListener('load', () => { try { onFeed(b, this.responseText); } catch (e) {} }); }
+          return sd.apply(this, arguments);
+        };
+      }
+      const F0 = PW.fetch;
+      if (F0 && !F0.__xtcBy) {
+        const f = function (u, o) {
+          const url = String((u && u.url) || u || '');
+          const p = F0.apply(this, arguments);
+          if (FEED_RE.test(url)) { CARD.loading = true; p.then(r => r.clone().text()).then(t => onFeed(o && o.body, t)).catch(() => { CARD.loading = false; }); }
+          return p;
+        };
+        f.__xtcBy = true; PW.fetch = f;
+      }
+    }
+    const escH = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    // 格式与官方表格逐格对过：粉丝 1.29万 / 1,189.24万（带千分位）；结算区间 ¥1万-2.5万、¥500万-1000万（「万」前不加逗号）、只有下限写 ¥1000万+
+    const wan = (v, grp) => (v / 1e4).toLocaleString('en-US', { maximumFractionDigits: 2, useGrouping: grp }) + '万';
+    const num = (v, grp = true) => { v = +v || 0; return v >= 1e4 ? wan(v, grp) : v.toLocaleString('en-US'); };
+    const fans = v => num(v);
+    const plain = v => { v = +v || 0; return v >= 1e4 ? wan(v, false) : String(v); };   // 「xx+」写法官方不加逗号：1000+、¥1000万+
+    const cnt = v => (+v || 0) === 0 ? '-' : num(v);   // 图文、橱窗的次数/个数为 0 时官方显示「-」（直播、视频显示 0，官方自己不统一，逐格对过）
+    const rng = (lo, hi, pre) => (+hi || 0) === 0 && (+lo || 0) > 0 ? `${pre || ''}${plain(lo)}+` : `${pre || ''}${num(lo, false)}-${num(hi, false)}`;
+    const sale = (o, pre) => !o ? '-' : o.sale_status === 1 ? '达人未授权' : o.sale_status === 2 ? '-' : (o.sale_value ? (pre || '¥') + num(o.sale_value) : rng(o.sale_low, o.sale_high, pre == null ? '¥' : pre));
+    const st = (status, lo, hi, pre) => status === 1 ? '达人未授权' : status === 2 ? '-' : rng(lo, hi, pre);
+    // 各标签下卡片里显示哪些格（顺序 = 官方表格列顺序，名字与表头一致）
+    const CELLS = {
+      1: a => [['粉丝指数', fans(a.author_base.fans_num)], ['结算总额', sale(a.sale_info.total_sales_settle)], ['直播结算总额', sale(a.sale_info.live_total_sales_settle)], ['视频结算总额', sale(a.sale_info.video_total_sales_settle)], ['图文结算总额', sale(a.sale_info.image_text_total_sales_settle)], ['橱窗结算总额', sale(a.sale_info.window_total_sales_settle)]],
+      3: a => { const v = a.author_video || {}; return [['粉丝指数', fans(a.author_base.fans_num)], ['视频结算总额', sale(a.sale_info.video_total_sales_settle)], ['单视频结算额', st(v.video_sale_status_settle, v.video_sale_low_settle, v.video_sale_high_settle, '¥')], ['视频观看次数', num(v.watching_times)], ['视频数', num(v.all_video_num_30d)], ['视频GPM', st(v.gpm_status_settle, v.gpm_low_settle, v.gpm_high_settle)]]; },
+      2: a => { const v = a.author_live || {}; return [['粉丝指数', fans(a.author_base.fans_num)], ['直播结算总额', sale(a.sale_info.live_total_sales_settle)], ['场均直播结算额', st(v.sale_status_settle, v.sale_low_settle, v.sale_high_settle, '¥')], ['直播观看次数', num(v.watching_times)], ['直播场次', num(v.all_live_num_30d)], ['直播GPM', st(v.gpm_status_settle, v.gpm_low_settle, v.gpm_high_settle)]]; },
+      4: a => { const v = a.author_image_text || {}; return [['粉丝指数', fans(a.author_base.fans_num)], ['图文结算总额', sale(a.sale_info.image_text_total_sales_settle)], ['单图文结算额', st(v.sale_status_settle, v.sale_low_settle, v.sale_high_settle, '¥')], ['图文观看次数', cnt(v.watching_times)], ['图文数', cnt(v.all_image_text_num_30d)], ['图文GPM', st(v.gpm_status_settle, v.gpm_low_settle, v.gpm_high_settle)]]; },
+      5: a => { const v = a.author_window || {}; return [['粉丝指数', fans(a.author_base.fans_num)], ['橱窗结算总额', sale(a.sale_info.window_total_sales_settle)], ['橱窗订单数', st(v.status, v.order_low, v.order_high)], ['橱窗出单商品数', cnt(v.product_num)]]; },
+    };
+    const tagCls = t => /潜力|优选/.test(t) ? 'g' : /黑马/.test(t) ? 'k' : 'b';
+    const card = a => {
+      const b = a.author_base || {}, t = a.author_tag || {};
+      const tags = (t.author_rec_reasons || []).map(r => r && r.reason).filter(Boolean);
+      const cells = (CELLS[CARD.type] || CELLS[1])(a);
+      const cate = (t.main_cate || []).join('/');
+      return `<div class="xtc-bc" data-uid="${escH(b.uid)}">
+        <div class="xtc-bc-h"><img class="xtc-bc-av" src="${escH(b.avatar)}" loading="lazy" referrerpolicy="no-referrer" alt="">
+          <div class="xtc-bc-hi"><div class="xtc-bc-n"><b>${escH(b.nickname)}</b>${b.author_level ? `<i class="xtc-bc-lv">LV${+b.author_level}</i>` : ''}${t.dark_horse ? '<i class="xtc-bc-dh">黑马达人</i>' : ''}</div>
+          <div class="xtc-bc-s">${escH([cate, b.city].filter(Boolean).join(' · '))}</div>
+          ${tags.length ? `<div class="xtc-bc-t">${tags.map(x => `<span class="${tagCls(x)}">${escH(x)}</span>`).join('')}</div>` : ''}</div></div>
+        <div class="xtc-bc-g">${cells.map(([k, v]) => `<div><em>${escH(k)}</em><strong>${escH(v)}</strong></div>`).join('')}</div></div>`;
+    };
+    let drawnVer = -1, drawnN = 0, cardsBox = null, sentinel = null, io = null;
+    const loadMore = () => {   // 替官方表格滚到底 → 官方自己请求下一页（不自己发请求）
+      if (!CARD.more || CARD.loading) return;
+      const tb = document.querySelector('.select_peoples_table .aurora-table-body');
+      if (!tb) return;
+      CARD.loading = true; setTimeout(() => { CARD.loading = false; }, 8000);
+      tb.scrollTop = tb.scrollHeight; tb.dispatchEvent(new Event('scroll'));
+    };
+    function cardsDraw() {
+      if (!root || !root.classList.contains('xtc-by-sq')) return;
+      const tbl = document.querySelector('.select_peoples_table');
+      if (!tbl) return;
+      if (!cardsBox || !cardsBox.isConnected) {
+        cardsBox = document.createElement('div'); cardsBox.id = 'xtc-by-cards';
+        cardsBox.addEventListener('click', e => { const c = e.target.closest('.xtc-bc'); if (c && c.dataset.uid) location.href = '/dashboard/servicehall/daren-profile?uid=' + encodeURIComponent(c.dataset.uid); });
+        tbl.parentNode.insertBefore(cardsBox, tbl); drawnVer = -1; drawnN = 0;
+        sentinel = document.createElement('div'); sentinel.id = 'xtc-by-more';
+        cardsBox.after(sentinel);
+        if (io) io.disconnect();
+        io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) loadMore(); }, { rootMargin: '600px 0px' });
+        io.observe(sentinel);
+      }
+      if (drawnVer === CARD.ver) return;
+      if (!CARD.list.length) { cardsBox.innerHTML = '<div class="xtc-bc-empty">加载中…</div>'; drawnN = 0; }
+      else if (drawnN && CARD.list.length > drawnN && cardsBox.children.length === drawnN) cardsBox.insertAdjacentHTML('beforeend', CARD.list.slice(drawnN).map(card).join(''));   // 翻页只追加，不重画已有卡片
+      else cardsBox.innerHTML = CARD.list.map(card).join('');
+      drawnN = CARD.list.length; drawnVer = CARD.ver;
+      sentinel.textContent = CARD.more ? '下滑加载更多…' : (CARD.list.length ? `已显示全部 ${CARD.list.length} 位` : '');
+    }
     boot();
     return;
   }
@@ -277,7 +400,7 @@ html.xtc-by .square-table-section .aurora-table-cell{padding:6px 4px!important}`
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.57';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.58';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
