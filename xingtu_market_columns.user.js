@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.59
+// @version      3.60
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -281,7 +281,46 @@ html.xtc-by .fans-analysis,html.xtc-by .fans-analysis *:not(canvas){max-width:10
 html.xtc-by .fans-analysis [class*="flex"],html.xtc-by .fans-analysis-trending-data,html.xtc-by .fans-analysis-trending-data__item{flex-wrap:wrap!important;height:auto!important}
 html.xtc-by .fans-analysis .auxo-row>.auxo-col{flex:0 0 100%!important;max-width:100%!important}
 html.xtc-by .fans-analysis :has(> * canvas):has(> * + * canvas){display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;gap:16px}
-html.xtc-by .fans-analysis :has(> * canvas):has(> * + * canvas)>*{flex:0 0 auto!important;width:100%!important;max-width:100%!important;margin:0!important}`;
+html.xtc-by .fans-analysis :has(> * canvas):has(> * + * canvas)>*{flex:0 0 auto!important;width:100%!important;max-width:100%!important;margin:0!important}
+/* ===== v3.60 用户回报的一批问题 ===== */
+/* 标签栏不再吸顶（吸顶时会盖住评分等内容，左侧还有灰色阴影） */
+html.xtc-by .live-board-v2 .board-tabs{position:static!important}
+html.xtc-by .live-board-v2 .board-tabs .auxo-tabs-nav::before,html.xtc-by .live-board-v2 .board-tabs .auxo-tabs-nav::after,html.xtc-by .live-board-v2 .board-tabs .auxo-tabs-nav-wrap::before,html.xtc-by .live-board-v2 .board-tabs .auxo-tabs-nav-wrap::after{display:none!important}
+/* 评价详情：全部/好评/中评/差评一行放下 */
+html.xtc-by .his-comment-category .rate-tab{padding:0 10px 0 0!important;width:auto!important}
+html.xtc-by .his-comment-category .rate-tab::after{display:none!important}
+/* 图表：官方给外框写死像素宽度 → 占满（JS 再让 echarts 按新宽度重画） */
+/* 带货分析筛选区：搜索框不再压住「带货商品/合作店铺」；筛选项不限高（第 4 行被切）；标题列收窄 */
+html.xtc-by .sell-analysis-filter [class*="containerHeader"]{position:static!important;width:100%!important;margin:0 0 8px!important}
+html.xtc-by .sell-analysis-filter [class*="searchInput"],html.xtc-by .sell-analysis-filter .auxo-sp-input{width:100%!important}
+html.xtc-by .sell-analysis-filter [class*="selectorItems"]{height:auto!important;overflow:visible!important;flex-direction:column!important}
+html.xtc-by .sell-analysis-filter [class*="selectorItem___"]{width:100%!important;flex-wrap:nowrap!important}
+html.xtc-by .sell-analysis-filter [class*="selectorItemTitle"]{width:68px!important;min-width:68px!important;flex:none!important}
+html.xtc-by .sell-analysis-filter [class*="selector_list_container"]{flex:1 1 auto!important;width:auto!important;min-width:0!important}
+html.xtc-by .sell-analysis-filter [class*="selectorItem___"]:not([class*="Fold"]) [class*="selector_list_container"]{height:auto!important}
+html.xtc-by .sell-analysis-filter [class*="container___"]{padding-top:8px!important}
+/* 相似达人推荐（JS 标记 .xtc-sim）：取消固定高度，卡片一行一张 */
+html.xtc-by .xtc-sim{height:auto!important}
+html.xtc-by .xtc-sim>:not(.card-title){display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;gap:10px!important;height:auto!important;width:100%!important;overflow:visible!important}
+html.xtc-by .xtc-sim>:not(.card-title)>*{width:100%!important;max-width:100%!important;min-width:0!important;flex:none!important;margin:0!important;box-sizing:border-box}
+html.xtc-by .xtc-sim>:not(.card-title)>*>*{flex-wrap:nowrap}
+html.xtc-by .sell-analysis-filter [class*="selectorItemFold"] [class*="selector_list_container"]{overflow:hidden!important}
+/* v3.60 复检修：直播卡片里的链接左对齐；流量结构标题不折行；「更多」不竖排；粉丝分析子标签不折行 */
+html.xtc-by .xtc-tc tbody td .flex,html.xtc-by .xtc-tc tbody td [class*="flex"]{justify-content:flex-start!important;text-align:left!important}
+html.xtc-by .xtc-tc tbody td a,html.xtc-by .xtc-tc tbody td [class*="link"]{display:inline!important;text-align:left!important;white-space:normal!important}
+html.xtc-by [class*="traffic-chart___"]>.flex{flex-wrap:wrap!important;gap:4px 10px}
+html.xtc-by [class*="traffic-chart___"]>.flex>*:first-child,html.xtc-by [class*="key-chart-title"]>*:first-child{white-space:nowrap!important;flex:none!important}
+html.xtc-by .sell-analysis-filter [class*="foldIcon"]{flex:none!important;white-space:nowrap!important;width:auto!important;writing-mode:horizontal-tb!important}
+html.xtc-by .sell-analysis-filter [class*="foldIcon"] *{white-space:nowrap!important}
+html.xtc-by .live-board-v2 .tabs-text,html.xtc-by .live-board-v2 .tabs{display:flex!important;flex-wrap:nowrap!important;overflow-x:auto!important;scrollbar-width:none}
+html.xtc-by .live-board-v2 .tabs-text>*,html.xtc-by .live-board-v2 .tabs>*{flex:none!important;white-space:nowrap!important}
+html.xtc-by .xtc-tc tbody td:has(a),html.xtc-by .xtc-tc tbody td:has([class*="link"]){grid-column:1/-1}
+html.xtc-by .xtc-tc tbody td a,html.xtc-by .xtc-tc tbody td [class*="link"]{word-break:keep-all!important}
+html.xtc-by .xtc-tc tbody td:not(:first-child):has(img){grid-column:1/-1}
+html.xtc-by .xtc-sim .auxo-card-body>.flex,html.xtc-by .xtc-sim .auxo-card-body .flex-grow-1{width:100%!important;max-width:100%!important;min-width:0!important}
+html.xtc-by .xtc-sim .auxo-card-body .flex-grow-1 *{white-space:nowrap!important}
+html.xtc-by .xtc-sim .auxo-card-body [style*="width"]:not(.smaller-image){width:auto!important}
+html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-space:nowrap!important;word-break:keep-all!important}`;
     let root = null, btn = null, pfResized = false, pfTab = '';
     const fltLabel = () => { const fb = document.getElementById('xtc-by-flt'); if (fb) fb.innerHTML = root.classList.contains('xtc-by-flt') ? '<span>收起筛选</span><b>▲</b>' : '<span>筛选条件</span><b>▼</b>'; };
     const boot = () => {   // document-start 时根节点可能还没生成：等它出现再挂样式
@@ -442,7 +481,21 @@ html.xtc-by .fans-analysis :has(> * canvas):has(> * + * canvas)>*{flex:0 0 auto!
       sentinel.textContent = CARD.more ? '下滑加载更多…' : (CARD.list.length ? `已显示全部 ${CARD.list.length} 位` : '');
     }
     // ---- v3.59 达人主页里所有官方表格（带货商品、场景明细等）→ 每行一张卡片：JS 只给每格打上表头名，排版全由 CSS 完成 ----
+    let chartAt = 0;
     const tablesToCards = () => {
+      for (const t of document.querySelectorAll('.live-board-v2 .card-title')) if (/相似达人/.test(t.textContent) && t.parentElement) t.parentElement.classList.add('xtc-sim');
+      // 图表：官方按 ~480 宽设计，硬压到手机宽度标注会被切/叠 → 让 echarts 按 420 宽画，再按外框宽度等比缩小（zoom）
+      for (const c of document.querySelectorAll('.live-board-v2 canvas')) {
+        let rootEl = c.parentElement && c.parentElement.parentElement; let box = rootEl && rootEl.parentElement; if (!box) continue;
+        // 图上叠了网页元素（如环形图中间的「100.00%」）→ 连同外框一起缩放，否则叠加层不跟着缩
+        if ([...box.children].some(x => x !== rootEl && /absolute/.test(getComputedStyle(x).position) && x.textContent.trim())) { rootEl = box; box = box.parentElement; if (!box) continue; }
+        const bw = box.clientWidth; if (bw < 120) continue;
+        const z = Math.min(1, Math.round(bw / 420 * 100) / 100), want = z < 1 ? '420px' : '';
+        if (rootEl.style.width !== want || String(rootEl.style.zoom || '') !== (z < 1 ? String(z) : '')) {
+          if (z < 1) { rootEl.style.setProperty('width', '420px', 'important'); rootEl.style.zoom = z; } else { rootEl.style.removeProperty('width'); rootEl.style.zoom = ''; }
+          if (Date.now() - chartAt > 300) { chartAt = Date.now(); setTimeout(() => PW.dispatchEvent(new Event('resize')), 50); }
+        }
+      }
       for (const w of document.querySelectorAll('.live-board-v2 .auxo-table-wrapper, .live-board-v2 .aurora-table-wrapper')) {
         const ths = [...w.querySelectorAll('thead th')];
         if (!ths.length) continue;
@@ -485,7 +538,7 @@ html.xtc-by .fans-analysis :has(> * canvas):has(> * + * canvas)>*{flex:0 0 auto!
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.59';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.60';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
