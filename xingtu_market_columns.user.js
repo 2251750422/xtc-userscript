@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.58
+// @version      3.59
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -189,8 +189,6 @@ html.xtc-by [class*="productName___"]{max-width:100%!important;white-space:norma
 /* 手机上点历史视频：官方「鼠标悬停预览」浮窗(z1030)会叠在大播放器(z1000)上面 → 不显示 */
 html.xtc-by .video-popover-overlay{display:none!important}
 /* 场景分析、粉丝分析是宽屏图表/表格：不硬压，保持原排版、在卡片里左右滑（压窄会竖排叠字，且官方一改版就乱） */
-html.xtc-by .live-board-v2>div:not(.board-tabs):not(.content-box):not(.sell-analysis):not(:has(.his-comment-overview)),html.xtc-by .live-board-v2>.content-box:has(>.fans-analysis){overflow-x:auto!important;-webkit-overflow-scrolling:touch;background:#fff;border-radius:10px;margin-top:10px!important}
-html.xtc-by .live-board-v2>div:not(.board-tabs):not(.content-box):not(.sell-analysis):not(:has(.his-comment-overview))>*,html.xtc-by .live-board-v2>.content-box>.fans-analysis{min-width:760px!important}
 html.xtc-by .live-board-v2>.content-box:has(>.fans-analysis)>.tabs{min-width:0!important;overflow-x:auto}
 /* 评价详情：评论卡片网格 → 单列 */
 html.xtc-by .his-comment-content{min-width:0!important;width:100%!important}
@@ -233,8 +231,58 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
 .xtc-bc-g div{min-width:0}
 .xtc-bc-g em{display:block;font-style:normal;font-size:11px;color:#8f959e;line-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .xtc-bc-g strong{display:block;font-size:14px;font-weight:600;color:#1f2329;line-height:20px;margin-top:1px;word-break:break-all}
-.xtc-bc-empty,#xtc-by-more{text-align:center;color:#8f959e;font-size:12px;padding:14px 0}`;
-    let root = null, btn = null, pfResized = false;
+.xtc-bc-empty,#xtc-by-more{text-align:center;color:#8f959e;font-size:12px;padding:14px 0}
+/* v3.59 卡片版排序栏：横向滑动的一排按钮 */
+#xtc-by-sort{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;margin:4px 0 2px;padding:2px 0}
+#xtc-by-sort::-webkit-scrollbar{display:none}
+#xtc-by-sort span{flex:none;font-size:12px;color:#8f959e}
+#xtc-by-sort button{flex:none;font-size:12px;line-height:26px;height:28px;padding:0 10px;border-radius:14px;border:1px solid #e5e6eb;background:#fff;color:#1f2329;white-space:nowrap}
+#xtc-by-sort button.on{border-color:#1966ff;color:#1966ff;background:#f0f5ff;font-weight:500}
+/* v3.59 达人主页表格 → 卡片（.xtc-tc 由 JS 标记，每格 data-xl=表头名） */
+html.xtc-by .xtc-tc,html.xtc-by .xtc-tc .auxo-table,html.xtc-by .xtc-tc .aurora-table,html.xtc-by .xtc-tc [class*="table-container"],html.xtc-by .xtc-tc [class*="table-content"]{overflow:visible!important;width:100%!important;min-width:0!important;max-width:100%!important}
+html.xtc-by .xtc-tc table{display:block!important;width:100%!important;min-width:0!important;table-layout:auto!important}
+html.xtc-by .xtc-tc colgroup{display:none!important}
+html.xtc-by .xtc-tc thead,html.xtc-by .xtc-tc tbody{display:block!important}
+html.xtc-by .xtc-tc thead tr{display:flex!important;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+html.xtc-by .xtc-tc thead th{display:none!important}
+html.xtc-by .xtc-tc thead th[class*="has-sorters"]{display:flex!important;position:static!important;width:auto!important;padding:3px 10px!important;border:1px solid #e5e6eb!important;border-radius:14px;background:#fff!important;font-size:12px!important;line-height:18px}
+html.xtc-by .xtc-tc thead th[aria-sort]{border-color:#1966ff!important;color:#1966ff!important;background:#f0f5ff!important}
+html.xtc-by .xtc-tc thead th[class*="has-sorters"]::before{display:none!important}
+html.xtc-by .xtc-tc tbody tr{display:grid!important;grid-template-columns:1fr 1fr;gap:8px 12px;border:1px solid #eef0f3;border-radius:12px;padding:10px 12px;margin:0 0 10px;background:#fff!important}
+html.xtc-by .xtc-tc tbody tr[class*="measure-row"],html.xtc-by .xtc-tc tbody tr[aria-hidden="true"]{display:none!important}
+html.xtc-by .xtc-tc tbody td{display:block!important;position:static!important;width:auto!important;min-width:0!important;max-width:none!important;padding:0!important;border:0!important;text-align:left!important;background:transparent!important;white-space:normal!important;word-break:break-all;font-size:13px}
+html.xtc-by .xtc-tc tbody td:first-child{grid-column:1/-1}
+html.xtc-by .xtc-tc tbody td[data-xl]:not(:first-child)::before{content:attr(data-xl);display:block;font-size:11px;color:#8f959e;line-height:15px;margin-bottom:1px}
+html.xtc-by .xtc-tc tbody td *{max-width:100%!important;white-space:normal!important}
+html.xtc-by .xtc-tc tbody td [style*="width"]{width:auto!important}
+html.xtc-by .xtc-tc tbody td img{flex:none}
+html.xtc-by .xtc-tc tbody tr td[class*="placeholder"]{grid-column:1/-1}
+html.xtc-by .xtc-tc tbody td .smaller-image{width:48px!important;height:48px!important;min-width:48px!important;flex:none!important;position:relative!important;border-radius:6px;overflow:hidden}
+html.xtc-by .xtc-tc tbody td .goods-info{display:flex!important;align-items:center;gap:10px}
+html.xtc-by .xtc-tc tbody td div[style*="justify-content"]{justify-content:flex-start!important}
+html.xtc-by .xtc-tc tbody td span[style*="nowrap"]{white-space:nowrap!important}
+/* v3.59 场景分析不再整块横滑（表格已变卡片）：整体/流量/带货数据小卡片竖排，趋势切换按钮换行，图表在自己框里横滑 */
+html.xtc-by .live-board-v2 *:has(>[class*="key-data___"]){display:flex!important;flex-direction:column!important;gap:10px!important;width:100%!important;height:auto!important}
+html.xtc-by [class*="key-data___"]{width:100%!important;max-width:100%!important;margin:0!important}
+html.xtc-by [class*="key-data___"] .auxo-row{flex-wrap:wrap!important}
+html.xtc-by [class*="key-data___"] .auxo-col{flex:0 0 33.33%!important;max-width:33.33%!important;margin-bottom:8px}
+html.xtc-by .live-board-v2 .auxo-radio-group{display:flex!important;flex-wrap:wrap!important;gap:4px;height:auto!important}
+html.xtc-by .live-board-v2 .auxo-radio-button-wrapper{white-space:nowrap!important;height:auto!important;line-height:26px!important;padding:0 10px!important}
+html.xtc-by .live-board-v2 div:has(>canvas){max-width:100%!important}
+html.xtc-by .live-board-v2 *:has(>div>canvas){max-width:100%!important;overflow-x:auto!important}
+html.xtc-by .live-board-v2 .card-title,html.xtc-by .live-board-v2 [class*="title"]:has(.auxo-radio-group){flex-wrap:wrap!important;height:auto!important;gap:6px}
+html.xtc-by .live-board-v2 .content-box>.auxo-row{flex-wrap:wrap!important;margin:0 0 12px!important;row-gap:12px}
+html.xtc-by .live-board-v2 .content-box>.auxo-row>.auxo-col{flex:0 0 100%!important;max-width:100%!important;padding:0!important}
+html.xtc-by .live-board-v2 .content-box>.auxo-row>.auxo-col>div{width:100%!important;max-width:100%!important}
+html.xtc-by [class*="key-data-content"]{padding:10px!important}
+html.xtc-by [class*="key-data-desc"]{flex-wrap:wrap}
+/* 粉丝分析也不横滑：图表按屏宽重画，趋势数据换行 */
+html.xtc-by .fans-analysis,html.xtc-by .fans-analysis *:not(canvas){max-width:100%!important}
+html.xtc-by .fans-analysis [class*="flex"],html.xtc-by .fans-analysis-trending-data,html.xtc-by .fans-analysis-trending-data__item{flex-wrap:wrap!important;height:auto!important}
+html.xtc-by .fans-analysis .auxo-row>.auxo-col{flex:0 0 100%!important;max-width:100%!important}
+html.xtc-by .fans-analysis :has(> * canvas):has(> * + * canvas){display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;gap:16px}
+html.xtc-by .fans-analysis :has(> * canvas):has(> * + * canvas)>*{flex:0 0 auto!important;width:100%!important;max-width:100%!important;margin:0!important}`;
+    let root = null, btn = null, pfResized = false, pfTab = '';
     const fltLabel = () => { const fb = document.getElementById('xtc-by-flt'); if (fb) fb.innerHTML = root.classList.contains('xtc-by-flt') ? '<span>收起筛选</span><b>▲</b>' : '<span>筛选条件</span><b>▼</b>'; };
     const boot = () => {   // document-start 时根节点可能还没生成：等它出现再挂样式
       root = document.documentElement; if (!root) return setTimeout(boot, 30);
@@ -259,7 +307,9 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
         fb.addEventListener('click', () => { root.classList.toggle('xtc-by-flt'); fltLabel(); });
         qf.parentNode.insertBefore(fb, qf); fltLabel();
       }
-      if (pf && !pfResized && document.querySelector('.live-board-v2')) { pfResized = true; setTimeout(() => PW.dispatchEvent(new Event('resize')), 300); }   // 改成单列后让图表按新宽度重画
+      if (pf) tablesToCards();
+      const tabKey = pf ? [...document.querySelectorAll('.live-board-v2 .auxo-tabs-tab-active, .live-board-v2 .auxo-radio-button-wrapper-checked')].map(e => e.textContent).join('|') : '';
+      if (pf && document.querySelector('.live-board-v2') && (!pfResized || tabKey !== pfTab)) { pfResized = true; pfTab = tabKey; for (const t of [300, 1200]) setTimeout(() => PW.dispatchEvent(new Event('resize')), t); }   // 改成单列后、切标签后，让图表按新宽度重画   // 改成单列后让图表按新宽度重画
       if (sq) cardsDraw();
       const ok = document.querySelector('#mobileModal .mobile-modal-footer');   // 「建议您使用 PC 谷歌浏览器访问」→ 替用户点「我知道了」
       if (ok && ok.offsetParent !== null) ok.click();
@@ -273,13 +323,15 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
     document.addEventListener('play', e => { if (e.target.closest && e.target.closest('.video-popover-overlay') && root && root.classList.contains('xtc-by')) e.target.pause(); }, true);   // 隐藏的悬停预览浮窗别在后台出声
     // ---- v3.58 达人广场卡片版：官方表格在手机上「达人信息」和数据列抢宽度，怎么排都要左右滑 → 插件自己画卡片 ----
     // 数据只用页面自己请求回来的 search_feed_author（不额外发请求）；官方表格挪到屏幕外但保留，滑到底时替它滚到底，由官方照常加载下一页
-    const CARD = { list: [], type: 1, more: false, total: 0, loading: false, ver: 0 };
+    const CARD = { list: [], type: 1, more: false, total: 0, loading: false, ver: 0, gen: 0 };
     const FEED_RE = /\/square\/search_feed_author/;
-    const onFeed = (body, text) => {
-      let req = {}, j = null;
-      try { req = typeof body === 'string' ? JSON.parse(body) : {}; } catch (e) {}
+    const feedReq = body => { try { return typeof body === 'string' ? JSON.parse(body) : {}; } catch (e) { return {}; } };
+    const feedGen = body => { const r = feedReq(body); if ((+r.page || 1) === 1 || r.refresh) CARD.gen++; return CARD.gen; };   // 换条件/排序/标签 = 新一代；旧一代还没回来的翻页结果丢掉
+    const onFeed = (body, text, gen) => {
+      let j = null; const req = feedReq(body);
       try { j = JSON.parse(text); } catch (e) {}
       CARD.loading = false;
+      if (gen !== CARD.gen) return;
       if (!j || j.code !== 0 || !j.data) return;
       const page = +req.page || 1;
       if (page === 1 || req.refresh) CARD.list = [];
@@ -295,7 +347,7 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
         const op = XO.open, sd = XO.send;
         XO.open = function (m, u) { this.__xtcU = String(u || ''); return op.apply(this, arguments); };
         XO.send = function (b) {
-          if (FEED_RE.test(this.__xtcU || '')) { CARD.loading = true; this.addEventListener('load', () => { try { onFeed(b, this.responseText); } catch (e) {} }); }
+          if (FEED_RE.test(this.__xtcU || '')) { CARD.loading = true; const g = feedGen(b); this.addEventListener('load', () => { try { onFeed(b, this.responseText, g); } catch (e) {} }); }
           return sd.apply(this, arguments);
         };
       }
@@ -304,7 +356,7 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
         const f = function (u, o) {
           const url = String((u && u.url) || u || '');
           const p = F0.apply(this, arguments);
-          if (FEED_RE.test(url)) { CARD.loading = true; p.then(r => r.clone().text()).then(t => onFeed(o && o.body, t)).catch(() => { CARD.loading = false; }); }
+          if (FEED_RE.test(url)) { CARD.loading = true; const g = feedGen(o && o.body); p.then(r => r.clone().text()).then(t => onFeed(o && o.body, t, g)).catch(() => { CARD.loading = false; }); }
           return p;
         };
         f.__xtcBy = true; PW.fetch = f;
@@ -341,7 +393,25 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
           ${tags.length ? `<div class="xtc-bc-t">${tags.map(x => `<span class="${tagCls(x)}">${escH(x)}</span>`).join('')}</div>` : ''}</div></div>
         <div class="xtc-bc-g">${cells.map(([k, v]) => `<div><em>${escH(k)}</em><strong>${escH(v)}</strong></div>`).join('')}</div></div>`;
     };
-    let drawnVer = -1, drawnN = 0, cardsBox = null, sentinel = null, io = null;
+    let drawnVer = -1, drawnN = 0, cardsBox = null, sentinel = null, io = null, sortBar = null, sortKey = '';
+    // 排序：卡片上方一排按钮 = 官方表格里能排序的列；点按钮就是替用户点藏起来的官方表头（降序→升序→取消，由官方重新请求，结果与电脑版一致）
+    const sortHeads = () => [...document.querySelectorAll('.select_peoples_table .aurora-table-thead th.aurora-table-column-has-sorters')];
+    const drawSort = () => {
+      const hs = sortHeads();
+      const key = hs.map(t => t.textContent.trim() + ':' + (t.getAttribute('aria-sort') || '')).join('|');
+      if (key === sortKey && sortBar && sortBar.isConnected) return;
+      sortKey = key;
+      if (!sortBar || !sortBar.isConnected) {
+        sortBar = document.createElement('div'); sortBar.id = 'xtc-by-sort';
+        sortBar.addEventListener('click', e => {
+          const b = e.target.closest('button[data-h]'); if (!b) return;
+          const th = sortHeads().find(t => t.textContent.trim() === b.dataset.h);
+          if (th) { th.click(); setTimeout(() => { sortKey = ''; drawSort(); }, 50); }
+        });
+        cardsBox.before(sortBar);
+      }
+      sortBar.innerHTML = hs.length ? '<span>排序</span>' + hs.map(t => { const h = t.textContent.trim(), a = t.getAttribute('aria-sort'); return `<button type="button" data-h="${escH(h)}"${a ? ' class="on"' : ''}>${escH(h)}${a === 'descending' ? ' ↓' : a === 'ascending' ? ' ↑' : ''}</button>`; }).join('') : '';
+    };
     const loadMore = () => {   // 替官方表格滚到底 → 官方自己请求下一页（不自己发请求）
       if (!CARD.more || CARD.loading) return;
       const tb = document.querySelector('.select_peoples_table .aurora-table-body');
@@ -363,6 +433,7 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
         io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) loadMore(); }, { rootMargin: '600px 0px' });
         io.observe(sentinel);
       }
+      drawSort();
       if (drawnVer === CARD.ver) return;
       if (!CARD.list.length) { cardsBox.innerHTML = '<div class="xtc-bc-empty">加载中…</div>'; drawnN = 0; }
       else if (drawnN && CARD.list.length > drawnN && cardsBox.children.length === drawnN) cardsBox.insertAdjacentHTML('beforeend', CARD.list.slice(drawnN).map(card).join(''));   // 翻页只追加，不重画已有卡片
@@ -370,6 +441,20 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
       drawnN = CARD.list.length; drawnVer = CARD.ver;
       sentinel.textContent = CARD.more ? '下滑加载更多…' : (CARD.list.length ? `已显示全部 ${CARD.list.length} 位` : '');
     }
+    // ---- v3.59 达人主页里所有官方表格（带货商品、场景明细等）→ 每行一张卡片：JS 只给每格打上表头名，排版全由 CSS 完成 ----
+    const tablesToCards = () => {
+      for (const w of document.querySelectorAll('.live-board-v2 .auxo-table-wrapper, .live-board-v2 .aurora-table-wrapper')) {
+        const ths = [...w.querySelectorAll('thead th')];
+        if (!ths.length) continue;
+        w.classList.add('xtc-tc');
+        const names = ths.map(t => t.textContent.trim());
+        for (const tr of w.querySelectorAll('tbody tr')) {
+          if (tr.dataset.xl) continue;
+          [...tr.children].forEach((td, i) => { if (names[i]) td.setAttribute('data-xl', names[i]); });
+          tr.dataset.xl = '1';
+        }
+      }
+    };
     boot();
     return;
   }
@@ -400,7 +485,7 @@ html.xtc-by-sq .square-container:has(.select_peoples_table){position:relative!im
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.58';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.59';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
