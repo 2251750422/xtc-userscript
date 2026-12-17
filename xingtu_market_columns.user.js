@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.61
+// @version      3.62
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -362,16 +362,24 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     document.addEventListener('play', e => { if (e.target.closest && e.target.closest('.video-popover-overlay') && root && root.classList.contains('xtc-by')) e.target.pause(); }, true);   // 隐藏的悬停预览浮窗别在后台出声
     // ---- v3.58 达人广场卡片版：官方表格在手机上「达人信息」和数据列抢宽度，怎么排都要左右滑 → 插件自己画卡片 ----
     // 数据只用页面自己请求回来的 search_feed_author（不额外发请求）；官方表格挪到屏幕外但保留，滑到底时替它滚到底，由官方照常加载下一页
-    const CARD = { list: [], type: 1, more: false, total: 0, loading: false, ver: 0, gen: 0 };
+    const CARD = { list: [], type: 1, more: false, total: 0, loading: false, ver: 0, gen: 0, state: 'loading', err: '' };   // state：loading 等首页结果 / ok / err
     const FEED_RE = /\/square\/search_feed_author/;
     const feedReq = body => { try { return typeof body === 'string' ? JSON.parse(body) : {}; } catch (e) { return {}; } };
-    const feedGen = body => { const r = feedReq(body); if ((+r.page || 1) === 1 || r.refresh) CARD.gen++; return CARD.gen; };   // 换条件/排序/标签 = 新一代；旧一代还没回来的翻页结果丢掉
+    const feedGen = body => {
+      const r = feedReq(body);
+      if ((+r.page || 1) === 1 || r.refresh) { CARD.gen++; CARD.list = []; CARD.state = 'loading'; CARD.more = false; CARD.ver++; setTimeout(cardsDraw, 0); }   // 换条件：先显示「加载中」
+      return CARD.gen;
+    };   // 换条件/排序/标签 = 新一代；旧一代还没回来的翻页结果丢掉
     const onFeed = (body, text, gen) => {
       let j = null; const req = feedReq(body);
       try { j = JSON.parse(text); } catch (e) {}
       CARD.loading = false;
       if (gen !== CARD.gen) return;
-      if (!j || j.code !== 0 || !j.data) return;
+      if (!j || j.code !== 0 || !j.data) {   // 接口报错：如实显示官方返回的原文，不再一直「加载中」
+        if ((+req.page || 1) === 1 || req.refresh || !CARD.list.length) { CARD.state = 'err'; CARD.err = (j && (j.msg || j.message)) || (text ? String(text).slice(0, 80) : '没有返回数据'); CARD.more = false; CARD.ver++; setTimeout(cardsDraw, 0); }
+        return;
+      }
+      CARD.state = 'ok';
       const page = +req.page || 1;
       if (page === 1 || req.refresh) CARD.list = [];
       CARD.type = +req.type || 1;
@@ -483,7 +491,10 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       }
       drawSort();
       if (drawnVer === CARD.ver) return;
-      if (!CARD.list.length) { cardsBox.innerHTML = '<div class="xtc-bc-empty">加载中…</div>'; drawnN = 0; }
+      if (!CARD.list.length) {
+        cardsBox.innerHTML = '<div class="xtc-bc-empty">' + (CARD.state === 'err' ? '加载失败（官方返回：' + escH(CARD.err) + '），可以下拉刷新或换个条件再试' : CARD.state === 'ok' ? '这组条件下没有符合的达人（官方返回 0 位），可以放宽筛选条件再试' : '加载中…') + '</div>';
+        drawnN = 0;
+      }
       else if (drawnN && CARD.list.length > drawnN && cardsBox.children.length === drawnN) cardsBox.insertAdjacentHTML('beforeend', CARD.list.slice(drawnN).map(card).join(''));   // 翻页只追加，不重画已有卡片
       else cardsBox.innerHTML = CARD.list.map(card).join('');
       drawnN = CARD.list.length; drawnVer = CARD.ver;
@@ -548,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.61';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.62';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
