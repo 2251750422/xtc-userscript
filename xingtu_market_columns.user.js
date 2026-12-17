@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.56
+// @version      3.57
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -66,7 +66,7 @@ html.xtc-by .quick-filter-button-enums-btn{flex:none!important;margin-left:6px!i
 /* 表格：左边达人信息固定，数据列左右滑 */
 html.xtc-by .select_peoples_table{margin:0 -12px!important}
 html.xtc-by .square-table-section{width:100%!important}
-html.xtc-by .square-table-section col:nth-child(2){width:260px!important;min-width:260px!important}
+html.xtc-by .square-table-section col:nth-child(2){width:min(50vw,200px)!important;min-width:min(50vw,200px)!important}
 html.xtc-by .square-table-section col:nth-child(n+3){width:96px!important;min-width:96px!important}
 html.xtc-by .square-table-section col:last-child{width:84px!important}
 html.xtc-by .square-table-section table{min-width:0!important;width:max-content!important}
@@ -196,7 +196,21 @@ html.xtc-by .live-board-v2>.content-box:has(>.fans-analysis)>.tabs{min-width:0!i
 html.xtc-by .his-comment-content{min-width:0!important;width:100%!important}
 html.xtc-by .his-comment-display{grid-template-columns:1fr!important;width:100%!important;gap:10px!important}
 html.xtc-by .his-comment-card-shop{width:100%!important;max-width:100%!important}
-html.xtc-by .his-comment-card-shop .his-comment-card{width:auto!important;margin:0!important}`;
+html.xtc-by .his-comment-card-shop .his-comment-card{width:auto!important;margin:0!important}
+/* v3.57 窄屏（360）：整页不许横滑；标签栏/通知条限宽；达人信息列再紧凑，右侧至少露两列数据 */
+html.xtc-by #portal{overflow-x:hidden!important}
+html.xtc-by .square-container .aurora-tabs,html.xtc-by .square-container .aurora-tabs-nav{max-width:100%!important;min-width:0!important}
+html.xtc-by .square-container .aurora-tabs-nav-wrap{max-width:100%!important}
+html.xtc-by [class*="top-notice"]{max-width:100%!important;min-width:0!important;white-space:normal!important;flex-wrap:wrap!important;height:auto!important}
+html.xtc-by [class*="top-notice"] span{white-space:normal!important;max-width:100%}
+html.xtc-by [class*="daren-cell"] .img-default-wrapper{width:36px!important;height:36px!important;min-width:36px!important}
+html.xtc-by [class*="daren-cell"] .aurora-card-body>div>div:first-child{width:36px!important;min-width:36px!important;max-width:36px!important}
+html.xtc-by [class*="daren-cell"] .aurora-card-body>div{gap:6px!important}
+html.xtc-by [class*="daren-cell"] [class*="title___"]{font-size:13px!important;line-height:18px}
+html.xtc-by [class*="daren-cell"] ._daren-cell-desc{font-size:11px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html.xtc-by [class*="daren-cell"] .aurora-tag{font-size:10.5px!important;line-height:16px!important;padding:0 3px!important;margin:2px 3px 0 0!important}
+html.xtc-by .daren_info_rec_new_reason{font-size:11px!important}
+html.xtc-by .square-table-section .aurora-table-cell{padding:6px 4px!important}`;
     let root = null, btn = null, pfResized = false;
     const fltLabel = () => { const fb = document.getElementById('xtc-by-flt'); if (fb) fb.innerHTML = root.classList.contains('xtc-by-flt') ? '<span>收起筛选</span><b>▲</b>' : '<span>筛选条件</span><b>▼</b>'; };
     const boot = () => {   // document-start 时根节点可能还没生成：等它出现再挂样式
@@ -263,7 +277,7 @@ html.xtc-by .his-comment-card-shop .his-comment-card{width:auto!important;margin
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.56';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.57';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
