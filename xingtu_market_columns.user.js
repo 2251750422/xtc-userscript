@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.60
+// @version      3.61
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -401,6 +401,16 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         f.__xtcBy = true; PW.fetch = f;
       }
     }
+    {   // 官方每翻一页都会把页面 smooth 滚回表格顶部（#portal.scrollTo top≈800）：卡片模式下是「一加载更多就跳回上面」→ 替它翻页后 5 秒内拦掉
+      const EP = PW.Element && PW.Element.prototype;
+      if (EP && !EP.__xtcByST) {
+        EP.__xtcByST = true;
+        for (const f of ['scrollTo', 'scroll']) {
+          const o = EP[f];
+          EP[f] = function () { if (this.id === 'portal' && CARD.lmAt && Date.now() - CARD.lmAt < 5000 && document.documentElement.classList.contains('xtc-by-sq')) return; return o.apply(this, arguments); };
+        }
+      }
+    }
     const escH = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     // 格式与官方表格逐格对过：粉丝 1.29万 / 1,189.24万（带千分位）；结算区间 ¥1万-2.5万、¥500万-1000万（「万」前不加逗号）、只有下限写 ¥1000万+
     const wan = (v, grp) => (v / 1e4).toLocaleString('en-US', { maximumFractionDigits: 2, useGrouping: grp }) + '万';
@@ -455,7 +465,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       if (!CARD.more || CARD.loading) return;
       const tb = document.querySelector('.select_peoples_table .aurora-table-body');
       if (!tb) return;
-      CARD.loading = true; setTimeout(() => { CARD.loading = false; }, 8000);
+      CARD.loading = true; CARD.lmAt = Date.now(); setTimeout(() => { CARD.loading = false; }, 8000);
       tb.scrollTop = tb.scrollHeight; tb.dispatchEvent(new Event('scroll'));
     };
     function cardsDraw() {
@@ -468,9 +478,8 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         tbl.parentNode.insertBefore(cardsBox, tbl); drawnVer = -1; drawnN = 0;
         sentinel = document.createElement('div'); sentinel.id = 'xtc-by-more';
         cardsBox.after(sentinel);
-        if (io) io.disconnect();
-        io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) loadMore(); }, { rootMargin: '600px 0px' });
-        io.observe(sentinel);
+        // 快到底了就加载：跟着滚动实时判断（以前用 IntersectionObserver，只在「进入视野」那一刻响一次，撞上首屏加载被跳过后就再也不翻页）
+        if (!io) { io = true; document.addEventListener('scroll', () => { if (sentinel && sentinel.isConnected && sentinel.getBoundingClientRect().top < innerHeight + 800) loadMore(); }, { capture: true, passive: true }); }
       }
       drawSort();
       if (drawnVer === CARD.ver) return;
@@ -479,6 +488,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       else cardsBox.innerHTML = CARD.list.map(card).join('');
       drawnN = CARD.list.length; drawnVer = CARD.ver;
       sentinel.textContent = CARD.more ? '下滑加载更多…' : (CARD.list.length ? `已显示全部 ${CARD.list.length} 位` : '');
+      if (CARD.more && sentinel.getBoundingClientRect().top < innerHeight + 800) setTimeout(loadMore, 300);
     }
     // ---- v3.59 达人主页里所有官方表格（带货商品、场景明细等）→ 每行一张卡片：JS 只给每格打上表头名，排版全由 CSS 完成 ----
     let chartAt = 0;
@@ -538,7 +548,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.60';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.61';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
