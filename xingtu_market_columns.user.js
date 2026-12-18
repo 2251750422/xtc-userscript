@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.62
+// @version      3.63
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,9 +559,11 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.62';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.63';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
+  // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
+  const ROBOT = !!PW.__xtcRobot;
   // 收藏云同步令牌：用「https://huahuo.bilibili.com/#xtcgh=令牌」打开一次就记住，并从地址栏抹掉
   // 令牌必须放在 # 后面：? 后面的参数会随页面请求发到 B站服务器（日志/统计里都能看到），# 后面的只留在浏览器里
   // 旧链接「?xtcgh=」仍兼容读取，但令牌已经发出去过，应尽快换新令牌
@@ -679,16 +681,20 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   document.addEventListener('click', e => {
     if (!e.target || e.target.id !== 'xtc-scan-more') return;
     const sk = view && scanKey(view.fk); if (!sk) return;
-    if (scanMoreLeft > 30 && !confirm(`完整扫描还要扫约 ${scanMoreLeft} 页，大约消耗 ${scanMoreLeft} 次${PN}搜索次数（用完会自动切换账号）。
+    if (rScan.can()) { e.stopPropagation(); rScan.submit(sk); return; }   // v3.63：默认交给电脑后台扫描；电脑连不上才在本机扫
+    fullScanLocal(sk);
+  }, true);
+  function fullScanLocal(sk, why) {
+    if (scanMoreLeft > 30 && !confirm((why ? why + '\n\n' : '') + `完整扫描还要扫约 ${scanMoreLeft} 页，大约消耗 ${scanMoreLeft} 次${PN}搜索次数（用完会自动切换账号）。
 
 确定开始吗？`)) return;
     scanLimit.set(sk, Infinity); fullScan.add(sk); fsSaved[sk] = Date.now(); saveFs(); failed.set(sk, 0); fillErr = ''; lastFk = null; scanMore = false; schedule();
-  }, true);
+  }
   // 本地数据库（IndexedDB，容量大）：扫过的列表页、达人视频数据保存 30 天
   const DAY = 864e5, CACHE_DAYS = 30;
   // GitHub「修改 Gist」整个账号 100 次/小时。计数存 localStorage（按域名分开、同站点各标签页合计）：每个站点每小时最多 GW_MAX 次，2 台设备 × 2 个站点 × 25 = 100，不超账号上限。
   // 补查心跳、扫描数据同步只能用到 GW_MAX-GW_RESERVE 次（gwTake(GW_RESERVE)），最后 GW_RESERVE 次只给收藏同步
-  const GW_KEY = 'xtcols_gw', GW_MAX = 25, GW_RESERVE = 6;
+  const GW_KEY = 'xtcols_gw', GW_MAX = ROBOT ? 20 : 25, GW_RESERVE = 6;   // 后台扫描机器人少给一点，账号总额度 100 次/小时
   const gwTake = (reserve = 0) => { let a = []; try { a = JSON.parse(localStorage.getItem(GW_KEY) || '[]'); } catch (e) {} if (!Array.isArray(a)) a = []; const now = Date.now(); a = a.filter(t => now - t < 3600e3); if (a.length >= GW_MAX - reserve) return false; a.push(now); try { localStorage.setItem(GW_KEY, JSON.stringify(a)); } catch (e) {} return true; };
   // 收藏 / 扫描数据 / 补查进度三个 Gist 共用：列出账号下的 Gist，同名的取最早建的那个（两台设备同时首次运行各建一个时自动归一）；一个都没有就新建（gh 是各自的请求函数）
   // 返回 {id, listed, changed}：listed=false 表示列表没读到、先用记住的 cur；changed=换成了另一个 Gist
@@ -867,6 +873,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     } catch (e) { return { fk: 'unknown', pk: 'unknown', page: 1, limit: 20, body: null }; }
   }
   function onSearch(text, url, headers, bodyText) {
+    if (ROBOT) return;   // 后台扫描机器人只扫手机交来的条件，页面自己发的搜索不管（不然会把正在扫的条件换掉）
     try {
       const j = JSON.parse(text);
       if (j && j.base_resp && /访问量已达上限|访问次数/.test(j.base_resp.status_message || '')) { quotaHit = true; trySwitchAccount(); return; }
@@ -882,6 +889,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       if (m.body) reqTpl.set(m.fk, { url, headers: headers || {}, body: m.body });
       responses.push({ list, fk: m.fk, pk: m.pk, page: m.page, limit: m.limit }); if (responses.length > 60) responses.shift();
       srcPage = list; view = { fk: m.fk, pk: m.pk, page: m.page, limit: m.limit };
+      PW.__xtcDbg = () => { const v = view, sk = v && scanKey(v.fk); let fin = null; try { fin = rScan.finals(sk); } catch (e) {} return { fk: v && v.fk.slice(0, 80), len: v && v.fk.length, tot: sk && totals.get(sk), fin: fin && fin.length, finKeys: Object.keys(JSON.parse(localStorage.getItem('xtcols_rfin_v1') || '{}')).map(k => k.length) }; };   // 调试用（只读）
       sortKey = 'income'; sortDir = -1;
       schedule();
 
@@ -1232,8 +1240,10 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     } catch (e) {}
     grpInfoCache.set(sk, info); return info;
   }
-  function groupComplete(sk, limit) {
+  const HH_CAP = 10000;   // 花火一组条件最多给 10000 人（500 页）：总数到这个值说明被截断了，不算扫全（v3.63）
+  function groupComplete(sk, limit, capOk) {
     const t = totals.get(sk); if (t == null) return false;
+    if (SITE === 'hh' && !capOk && t >= HH_CAP) return false;
     const last = Math.max(1, Math.ceil(t / limit));
     for (let n = 1; n <= last; n++) if (!pageCache.has(sk + '#' + n)) return false;
     return true;
@@ -1258,6 +1268,33 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     const gfk = JSON.stringify(c);
     if (!reqTpl.has(gfk)) reqTpl.set(gfk, { url: t.url, headers: t.headers, body: b });
     return gfk + (exp ? '|exp' : '');
+  }
+  // 花火子区间查询（v3.63 电脑后台扫描用）：s = [报价下限, 报价上限(-1=不封顶), 粉丝下限, 粉丝上限]；报价下限为 null 表示不改报价
+  function hhSubKey(sk, s) {
+    const t = reqTpl.get(sk); if (!t || !t.body) return null;
+    const b = JSON.parse(JSON.stringify(t.body));
+    if (s[0] != null && (b.price_info || [])[0]) b.price_info = [Object.assign({}, b.price_info[0], { price_min: s[0], price_max: s[1] < 0 ? 99999999 : s[1] })];
+    b.min_fans_num = s[2]; b.max_fans_num = s[3];
+    const c = JSON.parse(JSON.stringify(b)); delete c.page; delete c.size; delete c.request_id;
+    const gfk = JSON.stringify(c); if (gfk === sk) return sk;
+    if (!reqTpl.has(gfk)) reqTpl.set(gfk, { url: t.url, headers: t.headers, body: b });
+    return gfk;
+  }
+  function hhRange0(sk) {   // 这组条件本身的 [报价下限, 报价上限, 粉丝下限, 粉丝上限]
+    const t = reqTpl.get(sk); if (!t || !t.body) return null;
+    const b = t.body, pi = (b.price_info || [])[0];
+    return [pi ? +pi.price_min || 0 : null, pi ? (+pi.price_max > 0 && +pi.price_max < 99999999 ? +pi.price_max : -1) : null, +b.min_fans_num || 0, +b.max_fans_num > 0 ? +b.max_fans_num : 1e9];
+  }
+  // 电脑分段扫完的结果：把每一段（本机已收齐的）拼成一个名单
+  function buildRobotView(fk, limit, fin) {
+    const seen = new Set(), good = [], subs = []; let pages = 0, total = 0, ts = Infinity;
+    for (const f of fin) {
+      const k = hhSubKey(fk, f), last = Math.max(1, Math.ceil((f[4] || 0) / limit)); total += last;
+      if (!k || !groupComplete(k, limit, true)) continue;
+      subs.push(k); pages += last;
+      for (let n = 1; n <= last; n++) { for (const a of pageCache.get(k + '#' + n) || []) { hhSyncOrd(a); if ((a.orders > 0 || a.orders < 0) && !isBlocked(a) && !seen.has(a.id)) { seen.add(a.id); good.push(a); } } const t = pageTs.get(k + '#' + n); if (t && t < ts) ts = t; }
+    }
+    return { rows: good, good: good.length, done: true, missing: null, scanned: pages, lastPage: total, sk: fk, scanMax: total, capped: false, exhausted: false, composite: { robot: true, subs, gaps: [], parts: fin.length }, dataTs: ts };
   }
   function compositePlan(sk, limit) {
     const me = groupInfo(sk); if (!me || !me.hasPrice || groupComplete(sk, limit)) return null;
@@ -1303,6 +1340,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   function buildView() {
     if (!view || !hideZero) { if (SITE === 'hh') srcPage.forEach(hhSyncOrd); return { rows: srcPage.filter(a => !isBlocked(a)), done: true, scanned: 0 }; }
     const { limit } = view; const fk = scanKey(view.fk); const need = limit;   // 不分页：至少凑满一屏，其余靠「完整扫描」
+    if (SITE === 'hh') { let fin = null; try { fin = rScan.finals(fk); } catch (e) {} if (fin && fin.length) return buildRobotView(fk, limit, fin); }
     const plan = compositePlan(fk, limit); if (plan) return buildComposite(fk, limit, plan);
     const max = scanLimit.get(fk) || MAX_SCAN;
     const total = totals.get(fk); const lastPage = total != null ? Math.max(1, Math.ceil(total / limit)) : Infinity;
@@ -1351,6 +1389,8 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   function ensureFill(bv) {
     // 条件变了：立即开新任务（旧任务在下一步自动退出）；条件没变且没有任务在跑：续上
     const fk = view && view.fk;
+    if (ROBOT) return;   // 机器人自己按报价区间扫，不走页面补齐
+    try { if (SITE === 'hh' && fk && rScan.busy(scanKey(fk))) { lastFk = fk; return; } } catch (e) {}
     if (fk !== lastFk) { lastFk = fk; if (!bv.done && !quotaHit) { fillErr = ''; setTimeout(fillLoop, 0); } return; }
     if (!bv.done && !fetching && !fillErr && !quotaHit) setTimeout(fillLoop, 0);
   }
@@ -1412,7 +1452,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // 同一个 UP / 同一页以更新的为准；拉：打开 4 秒后 + 前台每 5 分钟（没变化 GitHub 回 304）；推：有新数据 2 分钟后、最快 10 分钟一次（「修改 Gist」整个账号每小时只有 100 次），切走页面时立即
   const hhCacheSync = (() => {
     if (SITE !== 'hh') return { dirty() {}, now() {} };
-    const FILE = 'xtc_hhcache.json', KEEP = 3 * 864e5, KEEP_PG = CACHE_DAYS * DAY;   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
+    const FILE = 'xtc_hhcache.json', KEEP = 3 * 864e5, KEEP_PG = CACHE_DAYS * DAY, KEEP_GIST = 7 * DAY, GIST_MAX = 30e6;   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
     const tok = ghTok, gid = () => localStorage.getItem('xtcols_gist') || '';
     let etag = '', busy = null, dirtyT = 0, lastPush = 0, isDirty = false, back = 0, stat = '', n401 = 0, dead = false, dropOld = false;
     // 扫描数据单独放一个 Gist（以前和收藏共用：每推一次 1MB 的扫描数据，所有设备 4 秒一轮的收藏轮询都要整份重新下载）
@@ -1438,9 +1478,13 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     const snapshot = () => {
       const now = Date.now(), ord = {}, pages = [];
       for (const k in hhOrd) if (hhOrd[k] && now - hhOrd[k][1] < KEEP) ord[k] = hhOrd[k];
-      for (const [k, l] of pageCache) { const ts = pageTs.get(k) || 0; if (now - ts < KEEP_PG) pages.push([k, l, ts]); }
+      // 云端只放最近 7 天、最多约 30MB（压缩后约 8MB）的列表页，新的优先：GitHub Gist 单文件超过 10MB 就读不出来了（v3.63）
+      const all = []; for (const [k, l] of pageCache) { const ts = pageTs.get(k) || 0; if (now - ts < KEEP_GIST) all.push([k, l, ts]); }
+      all.sort((a, b) => b[2] - a[2]);
+      let size = 0, cut = now - KEEP_GIST;
+      for (const p of all) { size += JSON.stringify(p[1]).length + p[0].length + 20; if (size > GIST_MAX) { cut = p[2]; break; } pages.push(p); }
       const keys = new Set(pages.map(p => p[0].slice(0, p[0].lastIndexOf('#'))));
-      return { v: 1, ord, pages, totals: [...totals].filter(([k]) => keys.has(k)), clr: grpClr };
+      return { v: 1, ord, pages, cut, totals: [...totals].filter(([k]) => keys.has(k)), clr: grpClr };
     };
     const read = async cond => {
       const r = await gh('/gists/' + await ensureC(), cond && etag ? { headers: { 'If-None-Match': etag } } : {});
@@ -1469,7 +1513,8 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       for (const k in hhOrd) if (hhOrd[k] && now - hhOrd[k][1] < KEEP && (!ro[k] || ro[k][1] < hhOrd[k][1])) { push = true; break; }
       const rp = new Map(); for (const p of Array.isArray(R.pages) ? R.pages : []) { if (!Array.isArray(p)) continue; const [k, l, ts] = p; if (typeof k === 'string' && Number.isFinite(ts) && now - ts < KEEP_PG && !stale(k, ts)) rp.set(k, [cleanRows(l), ts]); }
       for (const [k, [l, ts]] of rp) if (!pageCache.has(k) || (pageTs.get(k) || 0) < ts) { pageCache.set(k, l); pageTs.set(k, ts); gotP++; } if (gotP) pcVer++;
-      if (!push) for (const [k] of pageCache) { const lt = pageTs.get(k) || 0; if (now - lt < KEEP_PG && (!rp.has(k) || rp.get(k)[1] < lt)) { push = true; break; } }
+      const cut = Math.max(now - KEEP_GIST, +R.cut || 0);   // 云端故意不放的旧页不算「云端缺」，不然每次都触发上传
+      if (!push) for (const [k] of pageCache) { const lt = pageTs.get(k) || 0; if (lt > cut && (!rp.has(k) || rp.get(k)[1] < lt)) { push = true; break; } }
       for (const [k, v] of (Array.isArray(R.totals) ? R.totals : []).filter(x => Array.isArray(x) && Number.isFinite(+x[1])).map(x => [String(x[0]), +x[1]])) { const rt = rp.has(k + '#1') ? rp.get(k + '#1')[1] : 0; if (!totals.has(k) || rt > (p1Ts.get(k) || 0)) totals.set(k, v); }   // 总人数跟着第 1 页走：云端第 1 页更新就用云端的
       if (gotO) writeHhOrd();   // 直接写，不走 saveHhOrd（免得刚拉下来又标记待上传）
       if (gotP || dropP) savePageCache();
@@ -1498,7 +1543,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     setInterval(() => { if (document.visibilityState === 'visible') sync(true); }, 5 * 60e3);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (isDirty && Date.now() - lastPush > 3 * 60e3) sync(false, true); } else sync(true); });   // 切走页面也至少间隔 3 分钟，手机频繁切 App 不会耗光写入额度
     PW.__xtcHhSync = { now: () => sync(false, true), stat: () => ({ stat, isDirty, lastPush, etag: !!etag }) };   // 调试用
-    return { dirty, now: () => sync(false, true) };
+    return { dirty, now: () => sync(false, true), pull: () => sync(true) };
   })();
   const HH_COOP = {};   // 合作形式编号 → 名称（从花火返回的报价里学到）
   // 手机：把当前搜索条件翻成几个短标签（报价、粉丝数等），原生筛选栏被盖住时也能看到
@@ -1584,7 +1629,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     if (SITE !== 'hh') return { other: () => null, record() {}, beat() {}, poll() {}, rt: () => false, notify() {} };
     const DESC = '收入视角·补查进度（请勿删除）', KEY = 'xtcols_jobgist', FRESH = 300e3, BEAT = 120e3;   // GitHub「修改 Gist」整个账号每小时只有 100 次：心跳 2 分钟一次（≤30 次/小时），判定离线 5 分钟   // 每台设备写自己的 job_<设备编号>.json，不互相覆盖
     const dev = (() => { let d = localStorage.getItem('xtcols_devid'); if (!d) { d = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('xtcols_devid', d); } catch (e) {} } return d; })();
-    const label = MOB ? '手机' : '电脑';
+    const label = ROBOT ? '电脑后台' : MOB ? '手机' : '电脑';
     // 心跳还算新：对方写了自己的心跳间隔 every 就按 every×1.25（实时通道通着时它 10 分钟才写一次，以前按 5 分钟判离线，一半时间两台重复查）；旧版本没写 every 按 FRESH
     const jobFresh = (j, now) => now - (+j.ts || 0) < Math.max(FRESH, +j.every > 0 ? Math.min(+j.every, 3600e3) * 1.25 : 0);
     const tok = ghTok;
@@ -1692,7 +1737,152 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     setTimeout(poll, 3000);
     setInterval(() => { if (document.visibilityState === 'visible' || hhQueue.length) poll(); }, 20e3);
     setInterval(() => { if (document.visibilityState === 'visible' && other()) putHhLoading(); }, 15e3);   // 兜底显示「x 分钟前」时刷新时间
-    return { other, record, beat, poll, rt: () => rtOk, notify: () => rtPush() };   // notify：只走实时中转，不写 Gist
+    return { other, record, beat, poll, rt: () => rtOk, notify: () => rtPush(), relay: () => (relay && relay.key ? { url: relay.url, key: relay.key } : null) };   // notify：只走实时中转，不写 Gist
+  })();
+  // ---------- v3.63 电脑后台完整扫描 ----------
+  // 手机网页切后台/锁屏会被系统冻住，几百页的完整扫描扫不完。现在手机点「完整扫描」只把筛选条件经实时中转（rt_relay.js 的 /fs/*）交给电脑，
+  // 电脑上的扫描机器人（tools/xingtu/robot/robot.js，无窗口 Chrome + 本插件）照原来的完整扫描逻辑扫完、补查商单数，列表页经「扫描数据」Gist 同步回来。
+  // 显示的进度都是机器人报来的真实页数，不推算；电脑离线时照实说，并允许改回本机扫
+  const rScan = (() => {
+    const none = { can: () => false, busy: () => false, finals: () => null, submit() {}, decorate() {} };
+    if (SITE !== 'hh') return none;
+    if (ROBOT) {
+      // 机器人：花火一组条件最多只给 10000 人（500 页）。到了上限就把报价区间对半拆开分别扫，直到每段都扫得全；手机按「拼接报价区间」把各段合成完整名单
+      let job = null, enqAt = 0;
+      const zz = ms => new Promise(r => setTimeout(r, ms));
+      const FRESH_PG = 3 * 864e5;   // 3 天内扫过的页直接用，不重扫
+      const nice = (a, b) => { const g = Math.sqrt(Math.max(a, 1) * b), p = Math.pow(10, Math.floor(Math.log10(g)) - 1); let m = Math.round(g / p) * p; if (m <= a) m = a + Math.ceil((b - a) / 2); if (m >= b) m = b - 1; return m; };
+      const getPage = async (k, n) => {
+        const ts = pageTs.get(k + '#' + n);
+        if (pageCache.has(k + '#' + n) && ts && Date.now() - ts < FRESH_PG && (n > 1 || totals.has(k))) return pageCache.get(k + '#' + n);
+        for (let i = 0; ; i++) {
+          if (job.stop) throw new Error('stop');
+          try { const l = await fetchPage(k, n); job.fetched++; return l; }
+          catch (e) {
+            if (quotaHit) { job.err = '花火今日搜索次数已达上限，1 小时后再试'; await zz(3600e3); quotaHit = false; job.err = ''; continue; }
+            if (i >= 4) throw e;
+            job.err = '请求失败，稍后重试：' + String(e.message || e).slice(0, 40); await zz(30e3 * (i + 1)); job.err = '';
+          }
+        }
+      };
+      const run = async (jb) => {
+        const r0 = hhRange0(jb.sk); if (!r0) throw new Error('no template');
+        const q = [r0];
+        while (q.length) {
+          if (jb.stop) return;
+          const r = q.shift(), k = hhSubKey(jb.sk, r);
+          if (!k) { jb.err = '拆分区间失败'; continue; }
+          jb.cur = r; await getPage(k, 1);
+          const t = totals.get(k) || 0, last = Math.max(1, Math.ceil(t / view.limit));
+          if (t >= HH_CAP) {   // 到上限：先拆报价，报价拆不动（比如正好 500 元的就超过 1 万人）再拆粉丝数
+            if (r[0] != null && r[1] < 0) { const m = Math.max(r[0] * 4, 1000); q.unshift([r[0], m, r[2], r[3]], [m, -1, r[2], r[3]]); jb.split++; continue; }
+            if (r[0] != null && r[1] - r[0] >= 2) { const m = nice(r[0], r[1]); q.unshift([r[0], m, r[2], r[3]], [m, r[1], r[2], r[3]]); jb.split++; continue; }
+            if (r[3] - r[2] >= 2) { const m = nice(r[2], r[3]); q.unshift([r[0], r[1], r[2], m], [r[0], r[1], m, r[3]]); jb.split++; continue; }
+          }
+          jb.plan += last; jb.done1++;
+          for (let n = 2; n <= last; n += CONC_FULL) {
+            if (jb.stop) return;
+            const ns = []; for (let x = n; x < n + CONC_FULL && x <= last; x++) ns.push(x);
+            const before = jb.fetched; await Promise.all(ns.map(x => getPage(k, x)));
+            jb.got += ns.length; if (jb.fetched > before) await zz(1000 + Math.random() * 1000);   // 和本机完整扫描一样：每批隔 1~2 秒防风控
+          }
+          jb.got += 1; jb.finals.push([r[0], r[1], r[2], r[3], t]);
+          for (let x = 1; x <= last; x++) for (const a of pageCache.get(k + '#' + x) || []) jb.ids.add(String(a.id));
+        }
+        jb.cur = null; jb.done = true; jb.doneAt = Date.now(); hhCacheSync.now();   // 扫完立刻传一次，不等 10 分钟
+      };
+      PW.__xtcRobotApi = {
+        ver: XTC_VER,
+        start(j) {
+          const m = meta(JSON.stringify(j.body || {})); if (!m.body || m.fk === 'unknown') throw new Error('bad job');
+          if (job) job.stop = true;
+          reqTpl.set(m.fk, { url: j.url, headers: {}, body: m.body });
+          srcPage = []; view = { fk: m.fk, pk: m.pk, page: 1, limit: m.limit }; hideZero = true; lastFk = m.fk; fillGen++;   // fillGen++：页面自己的补齐任务全部作废
+          job = { id: String(j.id), sk: scanKey(m.fk), at: Date.now(), fetched: 0, got: 0, plan: 0, done1: 0, split: 0, finals: [], ids: new Set(), err: '', done: false, cur: null };
+          const jb = job; run(jb).catch(e => { if (!jb.stop) { jb.err = '扫描中断：' + String(e.message || e).slice(0, 60); jb.dead = true; } });
+          return { ok: true, same: job.sk === j.sk };
+        },
+        status() {
+          if (!job) return { idle: true, ver: XTC_VER };
+          const now = Date.now();
+          if ((!job.done || now - job.doneAt < 35 * 60e3) && now - (job.pushAt || job.at) > 10 * 60e3) { job.pushAt = now; hhCacheSync.now(); }   // 无窗口页面算「后台」，插件自己的定时同步不跑：扫描中每 10 分钟主动传一次
+          if (now - enqAt > 30e3) { enqAt = now; const rows = []; for (const id of job.ids) { const o = hhOrdOf(id); if (o < 0) rows.push({ id, orders: o }); } if (rows.length) hhEnqueue(rows, 'robot|' + job.sk, []); }   // 扫完的段里商单数还不知道的，排进补查
+          let good = 0; for (const id of job.ids) { const o = hhOrdOf(id); if (o !== 0) good++; }
+          return { id: job.id, sk: job.sk, ver: XTC_VER, scanned: job.got, scanMax: job.plan, ranges: job.done1, split: job.split, cur: job.cur, ups: job.ids.size, good, done: job.done, dead: !!job.dead,
+            finals: job.finals, err: job.err || '', hhLeft: hhQueue.length, hhStop: hhStop || '', sync: String(PW.__xtcSyncTxt || '') };
+        },
+        retry() { if (job && job.dead) { const j = { id: job.id, body: reqTpl.get(view.fk).body, url: reqTpl.get(view.fk).url }; this.start(j); } },
+      };
+      return none;
+    }
+    let st = null, err = '', pollT = 0, lastPull = 0, waitSk = '', lastSig = '';
+    const call = async (path, body) => {
+      const r = hhJob.relay(); if (!r) throw new Error('实时中转未连上');
+      const res = await gmFetch(r.url + path, { method: body ? 'POST' : 'GET', cache: 'no-store', timeout: 15000, headers: Object.assign({ 'x-k': r.key }, body ? { 'content-type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined });
+      if (!res.ok) throw new Error('中转 ' + res.status); return res.json();
+    };
+    const fresh = () => !!(st && st.robot && st.robotFresh);
+    const curOf = () => { const job = st && st.job, rb = st && st.robot; return job && rb && rb.cur && rb.cur.id === job.id ? rb.cur : null; };
+    // 电脑扫完的每一段报价区间，本机都已经收齐了吗（经 Gist 同步过来）
+    const synced = (sk, rs) => !!(rs && rs.done && view && (rs.finals || []).length && rs.finals.every(f => { const k = hhSubKey(sk, f); return !!k && groupComplete(k, view.limit, true); }));
+    // 电脑扫出的分段清单存本机（中转重启、电脑换了任务也还能拼）：条件 → {f: 分段, done, ts}
+    const FIN_KEY = 'xtcols_rfin_v1';
+    const finStore = (() => { try { return JSON.parse(localStorage.getItem(FIN_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+    const saveFin = (sk, rs) => {
+      const o = finStore[sk], sig = JSON.stringify(rs.finals);
+      if (o && o.done === !!rs.done && JSON.stringify(o.f) === sig) return;
+      finStore[sk] = { f: rs.finals, done: !!rs.done, ts: Date.now() };
+      const ks = Object.keys(finStore).sort((a, b) => finStore[b].ts - finStore[a].ts); for (const k of ks.slice(10)) delete finStore[k];
+      try { localStorage.setItem(FIN_KEY, JSON.stringify(finStore)); } catch (e) {}
+    };
+    const tick = async () => {
+      clearTimeout(pollT); let next = 60e3;
+      try {
+        if (hhJob.relay()) {
+          st = await call('/fs/status'); err = '';
+          const job = st.job; if (job && waitSk && job.sk === waitSk) waitSk = '';
+          const rs = job && st.robot && st.robot.cur && st.robot.cur.id === job.id ? st.robot.cur : null;
+          if (rs && (rs.finals || []).length) saveFin(job.sk, rs);
+          if (job && view && job.sk === scanKey(view.fk)) {
+            next = document.visibilityState === 'visible' ? 5000 : 60e3;
+            if (Date.now() - lastPull > 60e3) { lastPull = Date.now(); hhCacheSync.pull(); }   // 电脑扫的页经 Gist 过来：看着时每分钟拉一次（没变化 GitHub 回 304）
+            if (rs && rs.done) next = document.visibilityState === 'visible' ? 20e3 : 120e3;
+          }
+        } else next = 5000;
+      } catch (e) { err = String(e.message || e).slice(0, 40); next = 15e3; }
+      const sig = JSON.stringify([st && st.job, st && st.robot && st.robot.cur, st && st.robotFresh, st && st.robot && st.robot.login, err, waitSk]);
+      if (sig !== lastSig) { lastSig = sig; schedule(); }
+      pollT = setTimeout(tick, next);
+    };
+    setTimeout(tick, 5000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(tick, 300); });
+    return {
+      can: () => !!hhJob.relay() && (!st || fresh()),
+      finals: sk => { const o = finStore[sk]; return o && o.f && Date.now() - o.ts < 30 * 864e5 ? o.f : null; },
+      busy(sk) { const job = st && st.job; return !!(job && job.sk === sk && fresh() && !synced(sk, curOf())); },   // 电脑正在扫这组：本机别重复去扫   // 还没问过中转时先试着提交，电脑不在线再退回本机
+      submit(sk) {
+        const t = reqTpl.get(sk); if (!t || !t.body) { fullScanLocal(sk); return; }
+        if (scanMoreLeft > 30 && !confirm(`交给电脑在后台完整扫描：还要扫约 ${scanMoreLeft} 页，大约消耗 ${scanMoreLeft} 次花火搜索次数。\n\n电脑扫的时候手机可以锁屏、关掉浏览器，扫到的结果会自动同步过来。确定开始吗？`)) return;
+        waitSk = sk; scanMore = false; schedule();
+        call('/fs/submit', { sk, url: t.url, body: Object.assign({}, t.body, { page: 1 }), by: MOB ? '手机' : '电脑' })
+          .then(r => { if (!r || !r.ok) throw new Error((r && r.msg) || '提交失败'); if (!r.robotFresh) { waitSk = ''; fullScanLocal(sk, '电脑扫描端现在不在线（电脑关机或扫描服务没开），改在本机扫描（扫描期间别切走页面、别锁屏）。'); } st = null; tick(); })
+          .catch(e => { waitSk = ''; fullScanLocal(sk, '交给电脑扫描失败（' + String(e.message || e).slice(0, 30) + '），改在本机扫描（扫描期间别切走页面、别锁屏）。'); });
+      },
+      decorate(bv) {
+        if (!bv || !bv.sk) return;
+        if (waitSk === bv.sk) { scanMore = false; rescanSk = ''; scanText = '（正在把完整扫描交给电脑…）'; return; }
+        const job = st && st.job; if (!job || job.sk !== bv.sk) return;
+        const rb = st.robot || {}, rs = curOf();
+        if (synced(bv.sk, rs)) return;   // 已全部同步到本机：照常显示「扫描完成」
+        scanMore = false; rescanSk = '';
+        const have = `本机已收到${bv.scanned}页、${bv.good}个`;
+        if (!fresh()) { scanText = `（已交给电脑后台扫描，但电脑扫描端离线：电脑关机或服务没开；${have}）`; scanMore = !!(bv.done && scanMoreLeft > 0); return; }   // 可以改回本机扫
+        if (rb.login === false) { scanText = `（电脑扫描端的花火登录已失效，正在从「星图市场」Chrome 复制登录；${have}）`; return; }
+        if (!rs) { scanText = '（已交给电脑后台扫描，等电脑开始…）'; return; }
+        if (!rs.done) { scanText = `（电脑后台扫描中${rs.scanned}/${rs.scanMax || '?'}页，已找到${rs.good}个；可以锁屏、关浏览器，结果约每10分钟同步一次，${have}${rs.err ? '；' + rs.err : ''}）`; return; }
+        scanText = `（电脑已扫完${rs.scanned}页、找到${rs.good}个，正在同步到本机：${have}）`;
+      },
+    };
   })();
   // ---------- 新版本提示（v3.27）：每 6 小时看一眼 gist 上的最新版本号，本机落后就在顶栏/卡片上提示一键更新 ----------
   const UPD_URL = 'https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js';   // v3.35 起更新源在 GitHub 仓库：同步用的 Gist 令牌改不了仓库，令牌泄露也没法篡改脚本
@@ -3174,11 +3364,13 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     scanText = !hideZero || !view ? '' : (quotaHit && !bv.done) ? quotaText(bv) : !bv.done
       ? `（正在扫描${Math.max(bv.scanned, 1)}/${bv.scanMax}页，有${bv.good}个符合条件的达人）`
       : `（扫描完成${bv.scanned}/${bv.scanMax}页，有${bv.good}个符合条件的达人）`;
-    if (scanText && bv.composite) scanText = scanText.replace('（', `（已拼接${bv.composite.subs.length}个扫过的报价区间${bv.composite.gaps.length ? '，补扫缺口 ' + bv.composite.gaps.map(g => (g.lo / 1e4) + '~' + (isFinite(g.hi) ? g.hi / 1e4 + '万' : '以上')).join('、') : ''}；`);
+    if (scanText && bv.composite && bv.composite.robot) scanText = scanText.replace('（', `（电脑分${bv.composite.parts}段扫描、本机已收到${bv.composite.subs.length}段；`);
+    else if (scanText && bv.composite) scanText = scanText.replace('（', `（已拼接${bv.composite.subs.length}个扫过的报价区间${bv.composite.gaps.length ? '，补扫缺口 ' + bv.composite.gaps.map(g => (g.lo / 1e4) + '~' + (isFinite(g.hi) ? g.hi / 1e4 + '万' : '以上')).join('、') : ''}；`);
     // 用的是以前扫的本地缓存时，标出数据日期，并给「重新扫描」按钮
     const gd = bv.composite ? bv.dataTs : bv.sk && bv.scanned ? groupDate(bv.sk, bv.scanned) : Infinity;
     rescanSk = bv.sk && bv.done && isFinite(gd) && !quotaHit && !bv.composite ? bv.sk : '';
     if (scanText && isFinite(gd)) { const d = new Date(gd + 8 * 3600e3).toISOString().slice(0, 10); if (d !== bjDay()) scanText = scanText.replace(/）$/, `，数据日期 ${d.slice(5, 7)}/${d.slice(8)}）`); }
+    rScan.decorate(bv);
     putScanText();
     if (SITE === 'xt' && view && view.fk && view.fk !== 'unknown') { const lv = JSON.stringify({ fk: view.fk, limit: view.limit || 20, scan: scanText || '', total: totals.has(view.pk || view.fk) ? totals.get(view.pk || view.fk) : null }); if (lv !== render0.lv) { render0.lv = lv; lsSet('xtcols_lastview_v1', lv); } }   // v3.48：未登录时按这个条件、用同样的算法显示
     if (sortKey) rows.sort((a, b) => (sortVal(a, sortKey) - sortVal(b, sortKey)) * sortDir);
@@ -3626,7 +3818,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       const opts = groups.map((g, i) => `<option value="${i}"${g.fk === cur ? ' selected' : ''}>${esc(label(g.fk))}${g.fk === '__last' ? '' : `（${g.rows.size} 人，${md(g.t0)}${md(g.t0) !== md(g.ts) ? '~' + md(g.ts) : ''} 抓取）`}</option>`).join('');
       let scanL = '';   // 和登录时那行红字同一个公式（离线不会去扫，没扫完就写「已扫描」）
       if (bvL) { scanL = `（${bvL.done ? '扫描完成' : '已扫描'}${Math.max(bvL.scanned, bvL.done ? 0 : 1)}/${bvL.scanMax}页，有${bvL.good}个符合条件的达人）`;
-        if (bvL.composite) scanL = scanL.replace('（', `（已拼接${bvL.composite.subs.length}个扫过的报价区间；`);
+        if (bvL.composite) scanL = scanL.replace('（', bvL.composite.robot ? `（电脑分${bvL.composite.parts}段扫描；` : `（已拼接${bvL.composite.subs.length}个扫过的报价区间；`);
         const gd = bvL.composite ? bvL.dataTs : bvL.sk && bvL.scanned ? groupDate(bvL.sk, bvL.scanned) : Infinity;
         if (isFinite(gd)) scanL = scanL.replace(/）$/, `，数据日期 ${md(gd)}）`); }
       const chips = cur === '__last' ? chipsOf(last.fk) : [];
