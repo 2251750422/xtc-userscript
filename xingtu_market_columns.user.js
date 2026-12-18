@@ -1452,8 +1452,9 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // 同一个 UP / 同一页以更新的为准；拉：打开 4 秒后 + 前台每 5 分钟（没变化 GitHub 回 304）；推：有新数据 2 分钟后、最快 10 分钟一次（「修改 Gist」整个账号每小时只有 100 次），切走页面时立即
   const hhCacheSync = (() => {
     if (SITE !== 'hh') return { dirty() {}, now() {} };
-    const FILE = 'xtc_hhcache.json', KEEP = 3 * 864e5, KEEP_PG = CACHE_DAYS * DAY, KEEP_GIST = 7 * DAY, GIST_MAX = 30e6;   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
+    const FILE = 'xtc_hhcache.json', KEEP = 3 * 864e5, KEEP_PG = CACHE_DAYS * DAY, KEEP_GIST = 7 * DAY, GIST_MAX = 90e6, PART = 7e6, PARTF = i => 'xtc_hhcache_' + i + '.json';   // v3.63：压缩后按 7MB 拆成多个文件（Gist 单文件超 10MB 读不出）   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
     const tok = ghTok, gid = () => localStorage.getItem('xtcols_gist') || '';
+    let parts = [];   // 云端现有的分片文件名
     let etag = '', busy = null, dirtyT = 0, lastPush = 0, isDirty = false, back = 0, stat = '', n401 = 0, dead = false, dropOld = false;
     // 扫描数据单独放一个 Gist（以前和收藏共用：每推一次 1MB 的扫描数据，所有设备 4 秒一轮的收藏轮询都要整份重新下载）
     const CDESC = '收入视角·扫描数据（请勿删除）', CKEY = 'xtcols_cachegist';
@@ -1478,7 +1479,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     const snapshot = () => {
       const now = Date.now(), ord = {}, pages = [];
       for (const k in hhOrd) if (hhOrd[k] && now - hhOrd[k][1] < KEEP) ord[k] = hhOrd[k];
-      // 云端只放最近 7 天、最多约 30MB（压缩后约 8MB）的列表页，新的优先：GitHub Gist 单文件超过 10MB 就读不出来了（v3.63）
+      // 云端只放最近 7 天、最多约 90MB（压缩后约 20MB，拆成几个文件）的列表页，新的优先：GitHub Gist 单文件超过 10MB 就读不出来了（v3.63）
       const all = []; for (const [k, l] of pageCache) { const ts = pageTs.get(k) || 0; if (now - ts < KEEP_GIST) all.push([k, l, ts]); }
       all.sort((a, b) => b[2] - a[2]);
       let size = 0, cut = now - KEEP_GIST;
@@ -1493,7 +1494,11 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       if ((!f || f.size < 20) && gid()) { try { const o = await gh('/gists/' + gid()); const of = o.d && o.d.files && o.d.files[FILE]; if (of) { f = of; dropOld = true; etag = ''; } } catch (e) {} }   // 迁移：旧数据还在收藏 Gist 里
       if (!f) return { v: 1, ord: {}, pages: [], totals: [] };
       let c = f.content; if (f.truncated) { const rr = await gmFetch(f.raw_url, { cache: 'no-store' }); if (!rr.ok) { etag = ''; throw new Error('Gist raw ' + rr.status); } c = await rr.text(); }
-      let o; try { o = JSON.parse(c); if (o.gz) o = JSON.parse(await gunzip(o.gz)); } catch (e) { etag = ''; throw new Error('云端扫描数据损坏，未合并'); }
+      const part = async n => { const pf = r.d.files && r.d.files[n]; if (!pf) return null; if (!pf.truncated) return pf.content; const rr = await gmFetch(pf.raw_url, { cache: 'no-store' }); if (!rr.ok) { etag = ''; throw new Error('Gist raw ' + rr.status); } return rr.text(); };
+      parts = Object.keys(r.d.files || {}).filter(n => /^xtc_hhcache_\d+\.json$/.test(n));
+      let o; try { o = JSON.parse(c);
+        if (o.gz && o.parts > 1) { let all = o.gz; for (let i = 1; i < o.parts; i++) { const p = await part(PARTF(i)); if (!p || !p.startsWith(o.id + ':')) { etag = ''; throw new Error('云端数据正在更新，稍后重试'); } all += p.slice(o.id.length + 1); } o = JSON.parse(await gunzip(all)); }
+        else if (o.gz) o = JSON.parse(await gunzip(o.gz)); } catch (e) { etag = ''; throw new Error(/正在更新/.test(e.message) ? e.message : '云端扫描数据损坏，未合并'); }
       return o;
     };
     // 云端并进本机；返回 {push: 本机有云端没有/更新的数据, got: 本机新增条数}
@@ -1521,7 +1526,12 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       if (gotO || gotP) { stat = `已从云端同步 ${gotO} 个商单数、${gotP} 页列表`; console.log('[收入视角] ' + stat); schedule(); }
       return { push, got: gotO + gotP };
     };
-    const write = async () => { if (!gwTake(GW_RESERVE)) throw new Error('本设备本小时 GitHub 写入次数已用完，稍后自动补传'); const body = JSON.stringify({ v: 1, ts: Date.now(), gz: await gz(JSON.stringify(snapshot())) }); await gh('/gists/' + await ensureC(), { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content: body } } }) }); etag = ''; lastPush = Date.now(); isDirty = false; };
+    const write = async () => { if (!gwTake(GW_RESERVE)) throw new Error('本设备本小时 GitHub 写入次数已用完，稍后自动补传');
+      const b64 = await gz(JSON.stringify(snapshot())), n = Math.max(1, Math.ceil(b64.length / PART)), id = Date.now().toString(36), files = {};
+      files[FILE] = { content: JSON.stringify(n > 1 ? { v: 1, ts: Date.now(), id, parts: n, gz: b64.slice(0, PART) } : { v: 1, ts: Date.now(), gz: b64 }) };
+      for (let i = 1; i < n; i++) files[PARTF(i)] = { content: id + ':' + b64.slice(i * PART, (i + 1) * PART) };
+      for (const p of parts) if (!files[p]) files[p] = null;   // 上次多出来的分片删掉
+      await gh('/gists/' + await ensureC(), { method: 'PATCH', body: JSON.stringify({ files }) }); parts = Object.keys(files).filter(p => files[p] && p !== FILE); etag = ''; lastPush = Date.now(); isDirty = false; };
     const sync = (cond, force) => busy || (busy = (async () => {
       try {
         if (!tok()) { setSt('云同步未开启（本设备没有 GitHub 令牌）'); return; }
