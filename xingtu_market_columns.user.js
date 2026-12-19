@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.73
+// @version      3.74
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.73';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.74';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1522,9 +1522,10 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       const mr = await gmFetch(rl.url + '/hh/cache/meta', { timeout: 15000, cache: 'no-store', headers: hd }); if (!mr.ok) throw new Error('中转 ' + mr.status);
       const m = await mr.json(); if (!m || !m.id) return undefined;   // 中转还没收到电脑的数据
       if (m.id === localStorage.getItem(RELAY_ID_KEY)) return null;   // 和上次下载的是同一版
+      if (Date.now() - (+localStorage.getItem(RELAY_ID_KEY + '_t') || 0) < 30 * 60e3) return null;   // v3.74：整包约 10MB、隧道约 100KB/s；补查进度已经由实时通道逐条推送，整包 30 分钟内最多重下一次
       const dr = await gmFetch(rl.url + '/hh/cache/data', { timeout: 300000, cache: 'no-store', headers: hd }); if (!dr.ok || !dr.body) throw new Error('中转 ' + dr.status);
       const o = JSON.parse(await new Response(dr.body.pipeThrough(new DecompressionStream('gzip'))).text());
-      try { localStorage.setItem(RELAY_ID_KEY, m.id); } catch (e) {}
+      try { localStorage.setItem(RELAY_ID_KEY, m.id); localStorage.setItem(RELAY_ID_KEY + '_t', Date.now()); } catch (e) {}
       return o;
     };
     const read = async cond => {
