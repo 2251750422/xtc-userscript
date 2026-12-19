@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.68
+// @version      3.69
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.68';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.69';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -651,13 +651,13 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     if (SITE !== 'hh') return;
     {   // 收入视角卡片里放一条补查进度（手机、电脑一样）
       const body = document.getElementById('xtc-mhhslot') || (MOB && document.querySelector('#xtc-m .mbody')); let m = document.getElementById('xtc-mhh');
-      const ro = hhJob.other();
-      if (!(body && enabled && (hhQueue.length || hhStop || ro))) { if (m) m.remove(); }
+      const ro = hhJob.other(), conn = !ro && !hhQueue.length && !!(hhJob.connecting && hhJob.connecting());
+      if (!(body && enabled && (hhQueue.length || hhStop || ro || conn))) { if (m) m.remove(); }
       else {
         if (!m) { m = document.createElement('div'); m.id = 'xtc-mhh'; }
         const slot = document.getElementById('xtc-mhhslot') || body; if (m.parentElement !== slot) slot.prepend(m);
         const tot = ro ? (+ro.tot || 0) : Math.max(hhTotal, hhQueue.length), done = ro ? (+ro.done || 0) : tot - hhQueue.length, pc = tot ? Math.round(done / tot * 100) : 0;
-        const h = ro ? `<div class="t"><i class="sp"></i>${esc(ro.label || '另一台设备')}正在补查近30天商单数<span class="n">${done} / ${tot}</span></div><div class="bar"><i style="width:${pc}%"></i></div><div class="rs">${ro.stop ? '⏸ ' + esc(ro.stop) + ' · ' : ''}${ro._src === 'rt' ? '本机不重复查，进度实时同步' : '本机不重复查 · 这是 ' + Math.max(1, Math.round((Date.now() - ro.ts) / 60000)) + ' 分钟前的进度（实时通道未连上）'}</div>` : hhStop ? `<div class="t pz">⏸ ${esc(hhStop)}</div>` : `<div class="t"><i class="sp"></i>补查近30天商单数<span class="n">${done} / ${tot}</span></div><div class="bar"><i style="width:${pc}%"></i></div>`;
+        const h = ro ? `<div class="t"><i class="sp"></i>${esc(ro.label || '另一台设备')}正在补查近30天商单数<span class="n">${done} / ${tot}</span></div><div class="bar"><i style="width:${pc}%"></i></div><div class="rs">${ro.stop ? '⏸ ' + esc(ro.stop) + ' · ' : ''}${ro._src === 'rt' ? '本机不重复查，进度实时同步' : '本机不重复查 · 这是 ' + Math.max(1, Math.round((Date.now() - ro.ts) / 60000)) + ' 分钟前的进度（实时通道未连上）'}</div>` : conn ? '<div class="t"><i class="sp"></i>正在连接电脑后台，读取补查进度…</div>' : hhStop ? `<div class="t pz">⏸ ${esc(hhStop)}</div>` : `<div class="t"><i class="sp"></i>补查近30天商单数<span class="n">${done} / ${tot}</span></div><div class="bar"><i style="width:${pc}%"></i></div>`;
         if (m.dataset.h !== h) { m.dataset.h = h; m.innerHTML = h; }
       }
     }
@@ -1629,6 +1629,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   const HH_PRI_N = 20; let hhPri = new Set(), hhPriKey = null;
   function hhEnqueue(rows, priKey, shown) {
     const now = Date.now(); if (!hhQueue.length) hhTotal = 0; const n0 = hhQueue.length;
+    if (SITE === 'hh' && typeof ROBOT !== 'undefined' && !ROBOT) return;   // v3.69：花火以电脑后台为准，手机/其他电脑一个都不补查，也不显示自己的补查进度
     if (!hhOrdLoaded) return;   // 商单数还没从 IndexedDB 读完：这时全是「查询中」，排进去就会重查已查过的
     const want = []; for (const a of rows) if (a.orders < 0 && !(hhFail[a.id] > now)) want.push(a.id);
     for (const id of want) if (!hhQueued.has(id)) { hhQueued.add(id); hhQueue.push(id); }
@@ -1709,9 +1710,9 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         } catch (e) { rtOk = false; rtBase = ''; rtRemote = null; rtFail++; putHhLoading(); await zz(Math.min(30000, 3000 * rtFail)); }
       }
     };
+    const prog = () => { let tot = Math.max(hhTotal, hhQueue.length), done = tot - hhQueue.length; if (ROBOT && hhRobotProg) try { const g = hhRobotProg(); if (g) { done = g[0]; tot = g[1]; } } catch (e) {} return [done, tot]; };   // 实时通道和 Gist 心跳用同一个口径
     const rtPush = extra => {
-      if (!relay || !rtBase) return; let tot = Math.max(hhTotal, hhQueue.length), done = tot - hhQueue.length;
-      if (ROBOT && hhRobotProg) try { const g = hhRobotProg(); if (g) { done = g[0]; tot = g[1]; } } catch (e) {}
+      if (!relay || !rtBase) return; const [done, tot] = prog();
       gmFetch(`${rtBase}/rt/push`, { method: 'POST', timeout: 15000, headers: { 'content-type': 'application/json', 'x-k': relay.key }, body: JSON.stringify(Object.assign({ dev, label, done, tot, idle: !hhQueue.length, stop: hhStop || '' }, extra || {})) }).catch(() => {});
     };
     setTimeout(rtLoop, 2000);
@@ -1753,7 +1754,8 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     // 别的设备正在补查（心跳还新），且按设备编号该它干：返回它的进度
     const other = () => {
       if (ROBOT) return null;   // 电脑后台只管自己查，不让给手机
-      const g = remote && remote.dev && remote.dev !== dev && !remote.idle && jobFresh(remote, Date.now()) ? remote : null;
+      let g = remote && remote.dev && remote.dev !== dev && !remote.idle && jobFresh(remote, Date.now()) ? remote : null;
+      if (relay && !rtOk && rtFail < 2) g = null;   // v3.69：实时通道还在连：先不显示 Gist 里几分钟前的旧进度（打开时会先闪一下旧数字），连两次都失败才退回它
       const c = rtOk ? (rtRemote || (g && !(g.dev in rtStates) ? g : null)) : g;   // 实时通道通着就以它为准；对方还是旧版本（不走实时）才看 Gist
       if (!c || !(c.label === '电脑后台' || !hhQueue.length || !hhBusy || c.dev < dev)) return null;   // 电脑后台在线：补查全交给它（它到上限暂停时本机也不接手）
       return Object.assign({}, c, { _src: c === rtRemote ? 'rt' : 'gist' });
@@ -1766,16 +1768,16 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       if (!tok() || beating || now < wBack || gap < (force ? 60e3 : every)) { if (force && !beatT && tok()) beatT = setTimeout(() => { beatT = 0; beat(true, true); }, Math.max(1000, wBack - now, 60e3 - gap)); return; }
       if (!gwTake(GW_RESERVE)) return; beating = true; lastBeat = Date.now();   // 留出 GW_RESERVE 次给收藏同步
       try {
-        const id = await ensure(); const tot = Math.max(hhTotal, hhQueue.length), idle = !hhQueue.length;
+        const id = await ensure(); const [done, tot] = prog(), idle = !hhQueue.length;
         const ks = Object.keys(delta); if (ks.length > 3000) for (const k of ks.slice(0, ks.length - 3000)) delete delta[k];
-        await gh('/gists/' + id, { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content: JSON.stringify({ dev, label, ts: Date.now(), every, done: tot - hhQueue.length, tot, idle, stop: hhStop || '', ord: delta }) } } }) });   // every：本机心跳间隔，别的设备按它判断本机是否还在查
+        await gh('/gists/' + id, { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content: JSON.stringify({ dev, label, ts: Date.now(), every, done, tot, idle, stop: hhStop || '', ord: delta }) } } }) });   // every：本机心跳间隔，别的设备按它判断本机是否还在查
         etag = ''; if (idle) delta = {};
       } catch (e) {} finally { beating = false; }
     };
     setTimeout(poll, 3000);
     setInterval(() => { if (document.visibilityState === 'visible' || hhQueue.length) poll(); }, 20e3);
     setInterval(() => { if (document.visibilityState === 'visible' && other()) putHhLoading(); }, 15e3);   // 兜底显示「x 分钟前」时刷新时间
-    return { other, record, beat, poll, rt: () => rtOk, notify: () => rtPush(), relay: () => (relay && relay.key ? { url: relay.url, key: relay.key } : null) };   // notify：只走实时中转，不写 Gist
+    return { other, record, beat, poll, rt: () => rtOk, connecting: () => !ROBOT && !!relay && !rtOk && rtFail < 2, notify: () => rtPush(), relay: () => (relay && relay.key ? { url: relay.url, key: relay.key } : null) };   // notify：只走实时中转，不写 Gist
   })();
   // ---------- v3.63 电脑后台完整扫描 ----------
   // 手机网页切后台/锁屏会被系统冻住，几百页的完整扫描扫不完。现在手机点「完整扫描」只把筛选条件经实时中转（rt_relay.js 的 /fs/*）交给电脑，
