@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.71
+// @version      3.72
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.71';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.72';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1480,7 +1480,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     const FILE = 'xtc_hhcache.json', KEEP = HH_ORD_TTL, KEEP_PG = CACHE_DAYS * DAY, KEEP_GIST = 7 * DAY, GIST_MAX = 90e6, PART = 7e6, PARTF = i => 'xtc_hhcache_' + i + '.json';   // v3.63：压缩后按 7MB 拆成多个文件（Gist 单文件超 10MB 读不出）   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
     const tok = ghTok, gid = () => localStorage.getItem('xtcols_gist') || '';
     let parts = [];   // 云端现有的分片文件名
-    let etag = '', busy = null, dirtyT = 0, lastPush = 0, isDirty = false, back = 0, stat = '', n401 = 0, dead = false, dropOld = false;
+    let etag = '', busy = null, dirtyT = 0, lastPush = 0, isDirty = false, back = 0, stat = '', n401 = 0, dead = false, dropOld = false, netFail = 0;   // netFail：连续几次网络不通（手机切回前台那一刻网络常常还没恢复）
     // 扫描数据单独放一个 Gist（以前和收藏共用：每推一次 1MB 的扫描数据，所有设备 4 秒一轮的收藏轮询都要整份重新下载）
     const CDESC = '收入视角·扫描数据（请勿删除）', CKEY = 'xtcols_cachegist';
     let cgid = localStorage.getItem(CKEY) || '', cgidP = null;
@@ -1571,9 +1571,14 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         if (SITE === 'hh' && !ROBOT && !dropOld) m.push = false;   // v3.68：花火以电脑后台为准，手机/其他电脑只下载不上传（以前手机也上传，把每小时 GitHub 写入额度用光）
         if ((m.push || dropOld) && (force || dropOld || Date.now() - lastPush > 10 * 60e3)) { if (R === null) { R = await read(false); if (R) merge(R); } await write(); pushed = true;
           if (dropOld && gid() && gwTake(GW_RESERVE)) { try { await gh('/gists/' + gid(), { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: null } }) }); dropOld = false; } catch (e) {} } }   // 迁移完成：删掉收藏 Gist 里的旧扫描数据
-        setSt('云同步 ✓ ' + hm(Date.now()) + (m.got ? ` 拉取${m.got}条` : '') + (pushed ? ' 已上传' : ''));
+        netFail = 0; setSt('云同步 ✓ ' + hm(Date.now()) + (m.got ? ` 拉取${m.got}条` : '') + (pushed ? ' 已上传' : ''));
         if (m.push && !pushed) { clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 10 * 60e3 - (Date.now() - lastPush) + 1000); }
-      } catch (e) { etag = ''; if (/写入次数已用完|预算/.test(e.message)) { back = Date.now() + 5 * 60e3; clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 5 * 60e3 + 1000); } setSt('云同步：' + String(e.message || e).slice(0, 34)); console.warn('[收入视角] 扫描数据云同步失败', e); }
+      } catch (e) { etag = '';
+        if (/Failed to fetch|NetworkError|Load failed|network|timeout|aborted/i.test(String(e && (e.message || e)))) {   // v3.72：网络类失败几秒后自动重试，连续 3 次才提示（以前原样显示英文 Failed to fetch，还要等 5 分钟才重试）
+          netFail++; clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(true), Math.min(60e3, 4000 * netFail));
+          if (netFail >= 3) setSt('云同步：网络暂时不通，正在自动重试'); return;
+        }
+        if (/写入次数已用完|预算/.test(e.message)) { back = Date.now() + 5 * 60e3; clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 5 * 60e3 + 1000); } setSt('云同步：' + String(e.message || e).slice(0, 34)); console.warn('[收入视角] 扫描数据云同步失败', e); }
       finally { busy = null; }
     })());
     const dirty = () => { isDirty = true; clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 120e3); };
