@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.72
+// @version      3.73
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.72';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.73';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1513,7 +1513,22 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       let rfin = {}; try { rfin = rScan.finAll(); } catch (e) {}   // 电脑分段扫描的分段清单也放云端：手机连不上中转也能拼出完整名单
       return { v: 1, ord, pages, cut, totals: [...totals].filter(([k]) => keys.has(k)), clr: grpClr, rfin };
     };
+    // v3.73：手机先从电脑中转下载（Gist 大文件走 gist.githubusercontent.com，国内手机经常连不上）；中转里的版本没变就不下载，中转不通再退回 GitHub
+    const RELAY_ID_KEY = 'xtcols_hhrelay_id';
+    const readRelay = async () => {
+      let rl = null; try { rl = hhJob.relay(); } catch (e) {}
+      if (!rl || !rl.url) return undefined;
+      const hd = { 'x-k': rl.key };
+      const mr = await gmFetch(rl.url + '/hh/cache/meta', { timeout: 15000, cache: 'no-store', headers: hd }); if (!mr.ok) throw new Error('中转 ' + mr.status);
+      const m = await mr.json(); if (!m || !m.id) return undefined;   // 中转还没收到电脑的数据
+      if (m.id === localStorage.getItem(RELAY_ID_KEY)) return null;   // 和上次下载的是同一版
+      const dr = await gmFetch(rl.url + '/hh/cache/data', { timeout: 300000, cache: 'no-store', headers: hd }); if (!dr.ok || !dr.body) throw new Error('中转 ' + dr.status);
+      const o = JSON.parse(await new Response(dr.body.pipeThrough(new DecompressionStream('gzip'))).text());
+      try { localStorage.setItem(RELAY_ID_KEY, m.id); } catch (e) {}
+      return o;
+    };
     const read = async cond => {
+      if (SITE === 'hh' && !ROBOT) { try { const o = await readRelay(); if (o !== undefined) return o; } catch (e) { console.warn('[收入视角] 从中转下载扫描数据失败，改走 GitHub', e); } }
       const r = await gh('/gists/' + await ensureC(), cond && etag ? { headers: { 'If-None-Match': etag } } : {});
       if (r.s === 304) return null;
       etag = r.etag; let f = r.d.files && r.d.files[FILE];
@@ -1553,8 +1568,10 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       if (gotO || gotP) { stat = `已从云端同步 ${gotO} 个商单数、${gotP} 页列表`; console.log('[收入视角] ' + stat); schedule(); }
       return { push, got: gotO + gotP };
     };
-    const write = async () => { if (!gwTake(GW_RESERVE)) throw new Error('本设备本小时 GitHub 写入次数已用完，稍后自动补传');
+    const write = async () => {
       const b64 = await gz(JSON.stringify(snapshot())), n = Math.max(1, Math.ceil(b64.length / PART)), id = Date.now().toString(36), files = {};
+      if (ROBOT) try { await gmFetch('http://127.0.0.1:17893/hh/cache', { method: 'POST', timeout: 120000, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, ts: Date.now(), b64 }) }); } catch (e) {}   // v3.73：同一份快照交给本机中转，手机优先从中转下载
+      if (!gwTake(GW_RESERVE)) throw new Error('本设备本小时 GitHub 写入次数已用完，稍后自动补传');
       files[FILE] = { content: JSON.stringify(n > 1 ? { v: 1, ts: Date.now(), id, parts: n, gz: b64.slice(0, PART) } : { v: 1, ts: Date.now(), gz: b64 }) };
       for (let i = 1; i < n; i++) files[PARTF(i)] = { content: id + ':' + b64.slice(i * PART, (i + 1) * PART) };
       for (const p of parts) if (!files[p]) files[p] = null;   // 上次多出来的分片删掉
