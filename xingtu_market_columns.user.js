@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.70
+// @version      3.71
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.70';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.71';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -601,7 +601,9 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     };
     // 显示的小字：浏览器字体缩放倍数 + 校正后实际看到的字号（computed 字号 × 页面缩放）
     const showTag = () => { const tag = document.getElementById('xtc-mver'); if (!tag) return; const z = parseFloat(document.documentElement.style.zoom) || 1;
-      const nv = PW.__xtcNewVer, t = 'v' + XTC_VER + (PW.__xtcSyncTxt ? ' · ' + PW.__xtcSyncTxt : '') + ((() => { try { return hhJob.rt(); } catch (e) { return false; } })() ? ' · 实时 ✓' : '') + (z !== 1 ? ' · 字号已校正' : '');
+      const sy = syncTxt(true), sb = document.getElementById('xtc-msy');   // v3.71：有补查进度卡片时，云同步/实时状态放卡片右下角，标题只留版本号
+      if (sb && sb.textContent !== sy) sb.textContent = sy;
+      const nv = PW.__xtcNewVer, t = 'v' + XTC_VER + (sb || !sy ? '' : ' · ' + syncTxt()) + (z !== 1 ? ' · 字号已校正' : '');
       const h = (nv ? `<a class="xtc-upd">有新版 v${nv}，点此更新</a> · ` : '') + t.replace(/[<>&]/g, ''); if (tag.dataset.h !== h) { tag.dataset.h = h; tag.innerHTML = h; } };
     // 页面打开期间每 1.5 秒复查：浏览器字体滑块拖动后自动重新校正（computed 字号不受页面 zoom 影响，可以直接比）
     setInterval(() => {
@@ -647,6 +649,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     if (sp.dataset.h !== html) { sp.dataset.h = html; sp.innerHTML = html; }
   }
   // 花火：近30天商单数补查中 → 原生标题「为您找到 N 位UP主」前加转圈动画、后面写「，正在补查中...」
+  function syncTxt(short) { let rt = false; try { rt = hhJob.rt(); } catch (e) {} let t = PW.__xtcSyncTxt || ''; if (short) t = t.replace(/ 拉取\d+条| 已上传/g, ''); return [t, rt ? '实时 ✓' : ''].filter(Boolean).join(' · '); }   // short：卡片右下角只放时间和打勾，放得下一行
   function putHhLoading() {
     if (SITE !== 'hh') return;
     {   // 收入视角卡片里放一条补查进度（手机、电脑一样）
@@ -657,7 +660,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         if (!m) { m = document.createElement('div'); m.id = 'xtc-mhh'; }
         const slot = document.getElementById('xtc-mhhslot') || body; if (m.parentElement !== slot) slot.prepend(m);
         const tot = ro ? (+ro.tot || 0) : Math.max(hhTotal, hhQueue.length), done = ro ? (+ro.done || 0) : tot - hhQueue.length, pc = tot ? Math.round(done / tot * 100) : 0;
-        const h = ro ? `<div class="t"><i class="sp"></i>${esc(ro.label || '另一台设备')}正在补查近30天商单数<span class="n">${done} / ${tot}</span></div><div class="bar"><i style="width:${pc}%"></i></div><div class="rs">${ro.stop ? '⏸ ' + esc(ro.stop) + ' · ' : ''}${ro._src === 'rt' ? '本机不重复查，进度实时同步' : '本机不重复查 · 这是 ' + Math.max(1, Math.round((Date.now() - ro.ts) / 60000)) + ' 分钟前的进度（实时通道未连上）'}</div>` : conn ? '<div class="t"><i class="sp"></i>正在连接电脑后台，读取补查进度…</div>' : hhStop ? `<div class="t pz">⏸ ${esc(hhStop)}</div>` : `<div class="t"><i class="sp"></i>补查近30天商单数<span class="n">${done} / ${tot}</span></div><div class="bar"><i style="width:${pc}%"></i></div>`;
+        const h = ro ? `<div class="t"><i class="sp"></i>${esc(ro.label || '另一台设备')}正在补查近30天商单数<span class="n">${done} / ${tot}</span></div><div class="bar"><i style="width:${pc}%"></i></div><div class="rs"><span>${ro.stop ? '⏸ ' + esc(ro.stop) + ' · ' : ''}${ro._src === 'rt' ? '本机不重复查，进度实时同步' : '本机不重复查 · 这是 ' + Math.max(1, Math.round((Date.now() - ro.ts) / 60000)) + ' 分钟前的进度（实时通道未连上）'}</span>${MOB ? '<span id="xtc-msy">' + esc(syncTxt(true)) + '</span>' : ''}</div>` : conn ? '<div class="t"><i class="sp"></i>正在连接电脑后台，读取补查进度…</div>' : hhStop ? `<div class="t pz">⏸ ${esc(hhStop)}</div>` : `<div class="t"><i class="sp"></i>补查近30天商单数<span class="n">${done} / ${tot}</span></div><div class="bar"><i style="width:${pc}%"></i></div>`;
         if (m.dataset.h !== h) { m.dataset.h = h; m.innerHTML = h; }
       }
     }
@@ -2787,7 +2790,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   #xtc-mhh{margin-top:10px;color:#61666d;font-size:13px;line-height:1.4}#xtc-mhh .t{display:flex;align-items:center;gap:6px}#xtc-mhh .n{margin-left:auto;color:#fe2c55;font-weight:600;font-variant-numeric:tabular-nums}
   #xtc-mhh .sp{flex:none;width:12px;height:12px;border:2px solid #ffd0dc;border-top-color:#fe2c55;border-radius:50%;animation:xtcSpin .8s linear infinite}
   #xtc-mhh .bar{margin-top:6px;min-height:4px;border-radius:2px;background:#f1f2f3;overflow:hidden}#xtc-mhh .bar i{display:block;min-height:4px;border-radius:2px;background:linear-gradient(90deg,#ff8fab,#fe2c55);transition:width .4s ease}
-  #xtc-mhh .pz{color:#e6a23c}#xtc-mhh .rs{margin-top:4px;font-size:12px;color:#9499a0}
+  #xtc-mhh .pz{color:#e6a23c}#xtc-mhh .rs{margin-top:4px;font-size:12px;color:#9499a0;display:flex;flex-wrap:wrap;gap:2px 10px;justify-content:space-between}#xtc-msy{margin-left:auto;text-align:right}
   #xtc-bar.m .mfl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid #f1f2f3}
   #xtc-bar.m .mfl .lb{color:#9499a0;font-size:12px;margin-right:2px}#xtc-bar.m .mfl .ch{background:#f6f7f8;color:#1f2329;border-radius:12px;padding:3px 10px;font-size:12px;line-height:1.5}#xtc-bar.m .mfl .ch.none{color:#9499a0}
   #xtc-bar.m .mfl .ed{margin-left:auto;color:#fb7299;font-size:12px}
