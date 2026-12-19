@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.67
+// @version      3.68
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.67';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.68';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1431,22 +1431,31 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   }
   // ---------- 花火（huahuo.bilibili.com）专用：数据格式转换、近30天商单逐个补查、视频与播放地址 ----------
   const hhJson = async u => { const r = await fetch(u, { credentials: 'include' }); if (r.status === 429 || r.status === 412) throw new Error('查询太频繁（HTTP ' + r.status + '）'); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (!j || j.code !== 0) throw new Error((j && j.msg) || 'refused'); return j.result; };
+  let hhRobotProg = null;   // 电脑后台机器人：整批补查进度
   const HH_API = '/commercialorder/api/web_api/v1/advertiser/';
   const HH_ORD_KEY = 'xtcols_hhorders_v1';   // up 主 id → [近30天商单数, 查询时间]
   // 「近30天商单数」是滚动窗口：缓存太久就等于拿上个月的窗口当今天用，所以只信 3 天，过期自动重查
-  const HH_ORD_TTL = 3 * 864e5;
-  const hhOrd = (() => { try { const o = JSON.parse(localStorage.getItem(HH_ORD_KEY) || '{}'); for (const k in o) if (!o[k] || Date.now() - o[k][1] > HH_ORD_TTL) delete o[k]; return o; } catch (e) { return {}; } })();   // 启动时清掉过期的，免得越存越大
+  // v3.68：3 天太短——每天上限 2 万，5 万人要查 2.5 天，前面查的还没用上就过期重查，永远凑不齐。改成 7 天（显示的是查询当天的真实近 30 天商单数）
+  const HH_ORD_TTL = 7 * 864e5;
+  // v3.68：商单数改存 IndexedDB（以前存 localStorage，最多 2 万条，5 万人的完整扫描存不下）。启动时异步读入，读完之前不写、不排队补查
+  const hhOrd = {}; let hhOrdLoaded = false;
+  const hhOrdBC = typeof BroadcastChannel === 'function' ? new BroadcastChannel('xtc-ord-' + SITE) : null;   // 同设备其他标签页查到的结果（以前靠 localStorage 的 storage 事件）
+  const hhOrdReady = idb.get('hhord').then(v => {
+    const now = Date.now(); let o = v && typeof v === 'object' ? v : null;
+    if (!o) try { o = JSON.parse(localStorage.getItem(HH_ORD_KEY) || '{}'); } catch (e) { o = {}; }   // 老版本存在 localStorage 里的搬过来
+    for (const k in o) { const x = okOrd(k, o[k], now); if (x && (!hhOrd[k] || hhOrd[k][1] < x[1])) hhOrd[k] = x; }
+  }).catch(() => {}).then(() => { hhOrdLoaded = true; writeHhOrd(true); try { localStorage.removeItem(HH_ORD_KEY); } catch (e) {} try { schedule(); hhPump(); } catch (e) {} });
   let hhOrdT = 0;   // 整张表有几百 KB：合并 1.5 秒内的多次改动只写一次 localStorage（以前每查一个、每收到一条实时结果都整表写一遍）
-  const HH_ORD_MAX = 20000;   // v3.45：以前没有条数上限，完整扫描后能到 MB 级，和收藏、屏蔽名单抢 5MB 的 localStorage
+  const HH_ORD_MAX = 300000;   // v3.68：存 IndexedDB 后不再和 localStorage 抢 5MB，上限放宽到 30 万
   const trimHhOrd = max => { const ks = Object.keys(hhOrd); if (ks.length > max) for (const k of ks.sort((a, b) => hhOrd[a][1] - hhOrd[b][1]).slice(0, ks.length - max)) delete hhOrd[k]; };
-  const writeHhOrd = now => { clearTimeout(hhOrdT); hhOrdT = 0; const go = () => { hhOrdT = 0; trimHhOrd(HH_ORD_MAX); lsSet(HH_ORD_KEY, () => JSON.stringify(hhOrd)); }; if (now) go(); else hhOrdT = setTimeout(go, 1500); };
+  const writeHhOrd = now => { clearTimeout(hhOrdT); hhOrdT = 0; const go = () => { hhOrdT = 0; if (!hhOrdLoaded) return; trimHhOrd(HH_ORD_MAX); idb.set('hhord', hhOrd); }; if (now) go(); else hhOrdT = setTimeout(go, 5000); };
   lsEvict.push(() => { localStorage.removeItem('xtcols_inds'); localStorage.removeItem(MCN_CACHE_KEY); localStorage.removeItem(MCN_TS_KEY); },
-    k => { if (Object.keys(hhOrd).length <= 5000) return; trimHhOrd(5000); if (k !== HH_ORD_KEY) localStorage.setItem(HH_ORD_KEY, JSON.stringify(hhOrd)); });   // 写满时先删可再生的缓存（行业列表、MCN），还不够再把商单数缓存砍到最新 5000 条（本来就不到 5000 条就不动；正在写的就是它时只砍内存，由 lsSet 重新生成）
+    () => { try { localStorage.removeItem(HH_ORD_KEY); } catch (e) {} });   // 写满时先删可再生的缓存（行业列表、MCN），还不够再把商单数缓存砍到最新 5000 条（本来就不到 5000 条就不动；正在写的就是它时只砍内存，由 lsSet 重新生成）
   PW.addEventListener('pagehide', () => { if (hhOrdT) writeHhOrd(true); });
   const saveHhOrd = () => { writeHhOrd(); try { hhCacheSync.dirty(); } catch (e) {} };
   const hhOrdOf = id => { const o = hhOrd[id]; return o && Date.now() - o[1] < HH_ORD_TTL ? o[0] : -1; };
   // 本地缓存页里的行带着当时查到的商单数：每次显示前按 hhOrd 校正，过期的改回「查询中」(-1)，随后自动排队重查
-  PW.addEventListener('storage', e => { if (e.key !== HH_ORD_KEY || !e.newValue) return; try { const o = JSON.parse(e.newValue), now = Date.now(); let got = 0; for (const k in o) { const v = okOrd(k, o[k], now); if (v && (!hhOrd[k] || hhOrd[k][1] < v[1])) { hhOrd[k] = v; got++; } } if (got) schedule(); } catch (er) {} });   // 同设备其他标签页查到的结果
+  if (hhOrdBC) hhOrdBC.onmessage = e => { try { const m = e.data; if (!Array.isArray(m)) return; const v = okOrd(String(m[0]), m[1], Date.now()); if (v && (!hhOrd[m[0]] || hhOrd[m[0]][1] < v[1])) { hhOrd[m[0]] = v; schedule(); } } catch (er) {} };
   // v3.45：别的设备 / 云端 / 其他标签页传来的数据一律先清洗再用。以前云端商单数原样拼进网页，拿到令牌的人能往 Gist 里塞脚本
   const okOrd = (k, v, now) => /^\d{1,20}$/.test(k) && Array.isArray(v) && Number.isFinite(+v[0]) && +v[0] >= 0 && Number.isFinite(+v[1]) && now - v[1] < HH_ORD_TTL && +v[1] <= now + 600e3 ? [+v[0], +v[1]] : null;
   const cleanRow = a => {
@@ -1465,7 +1474,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // 同一个 UP / 同一页以更新的为准；拉：打开 4 秒后 + 前台每 5 分钟（没变化 GitHub 回 304）；推：有新数据 2 分钟后、最快 10 分钟一次（「修改 Gist」整个账号每小时只有 100 次），切走页面时立即
   const hhCacheSync = (() => {
     if (SITE !== 'hh') return { dirty() {}, now() {} };
-    const FILE = 'xtc_hhcache.json', KEEP = 3 * 864e5, KEEP_PG = CACHE_DAYS * DAY, KEEP_GIST = 7 * DAY, GIST_MAX = 90e6, PART = 7e6, PARTF = i => 'xtc_hhcache_' + i + '.json';   // v3.63：压缩后按 7MB 拆成多个文件（Gist 单文件超 10MB 读不出）   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
+    const FILE = 'xtc_hhcache.json', KEEP = HH_ORD_TTL, KEEP_PG = CACHE_DAYS * DAY, KEEP_GIST = 7 * DAY, GIST_MAX = 90e6, PART = 7e6, PARTF = i => 'xtc_hhcache_' + i + '.json';   // v3.63：压缩后按 7MB 拆成多个文件（Gist 单文件超 10MB 读不出）   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
     const tok = ghTok, gid = () => localStorage.getItem('xtcols_gist') || '';
     let parts = [];   // 云端现有的分片文件名
     let etag = '', busy = null, dirtyT = 0, lastPush = 0, isDirty = false, back = 0, stat = '', n401 = 0, dead = false, dropOld = false;
@@ -1556,6 +1565,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         let R = await read(cond); let m = { push: isDirty, got: 0 };
         if (R) m = merge(R);
         let pushed = false;
+        if (SITE === 'hh' && !ROBOT && !dropOld) m.push = false;   // v3.68：花火以电脑后台为准，手机/其他电脑只下载不上传（以前手机也上传，把每小时 GitHub 写入额度用光）
         if ((m.push || dropOld) && (force || dropOld || Date.now() - lastPush > 10 * 60e3)) { if (R === null) { R = await read(false); if (R) merge(R); } await write(); pushed = true;
           if (dropOld && gid() && gwTake(GW_RESERVE)) { try { await gh('/gists/' + gid(), { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: null } }) }); dropOld = false; } catch (e) {} } }   // 迁移完成：删掉收藏 Gist 里的旧扫描数据
         setSt('云同步 ✓ ' + hm(Date.now()) + (m.got ? ` 拉取${m.got}条` : '') + (pushed ? ' 已上传' : ''));
@@ -1619,6 +1629,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   const HH_PRI_N = 20; let hhPri = new Set(), hhPriKey = null;
   function hhEnqueue(rows, priKey, shown) {
     const now = Date.now(); if (!hhQueue.length) hhTotal = 0; const n0 = hhQueue.length;
+    if (!hhOrdLoaded) return;   // 商单数还没从 IndexedDB 读完：这时全是「查询中」，排进去就会重查已查过的
     const want = []; for (const a of rows) if (a.orders < 0 && !(hhFail[a.id] > now)) want.push(a.id);
     for (const id of want) if (!hhQueued.has(id)) { hhQueued.add(id); hhQueue.push(id); }
     hhTotal += hhQueue.length - n0;
@@ -1699,8 +1710,9 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       }
     };
     const rtPush = extra => {
-      if (!relay || !rtBase) return; const tot = Math.max(hhTotal, hhQueue.length);
-      gmFetch(`${rtBase}/rt/push`, { method: 'POST', timeout: 15000, headers: { 'content-type': 'application/json', 'x-k': relay.key }, body: JSON.stringify(Object.assign({ dev, label, done: tot - hhQueue.length, tot, idle: !hhQueue.length, stop: hhStop || '' }, extra || {})) }).catch(() => {});
+      if (!relay || !rtBase) return; let tot = Math.max(hhTotal, hhQueue.length), done = tot - hhQueue.length;
+      if (ROBOT && hhRobotProg) try { const g = hhRobotProg(); if (g) { done = g[0]; tot = g[1]; } } catch (e) {}
+      gmFetch(`${rtBase}/rt/push`, { method: 'POST', timeout: 15000, headers: { 'content-type': 'application/json', 'x-k': relay.key }, body: JSON.stringify(Object.assign({ dev, label, done, tot, idle: !hhQueue.length, stop: hhStop || '' }, extra || {})) }).catch(() => {});
     };
     setTimeout(rtLoop, 2000);
     setInterval(() => { if (hhBusy || (ROBOT && hhQueue.length)) rtPush(); }, 10e3);   // v3.66：电脑后台到上限暂停时也照常报状态，不然手机以为它掉线、自己接着查（同一账号等于绕过上限）   // 查得慢时也每 10 秒报一次，免得被当成离线
@@ -1775,6 +1787,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     if (ROBOT) {
       // 机器人：花火一组条件最多只给 10000 人（500 页）。到了上限就把报价区间对半拆开分别扫，直到每段都扫得全；手机按「拼接报价区间」把各段合成完整名单
       let job = null, enqAt = 0;
+      hhRobotProg = () => { if (!job || !job.done || !job.ids.size) return null; let d = 0; for (const id of job.ids) if (hhOrdOf(id) >= 0) d++; return [d, job.ids.size]; };   // v3.68：报给手机的是「整批已查到几个 / 总共几个」，以前是本次页面打开后的计数，电脑页面一重开就从 0 数
       const zz = ms => new Promise(r => setTimeout(r, ms));
       const FRESH_PG = 3 * 864e5;   // 3 天内扫过的页直接用，不重扫
       const nice = (a, b) => { const g = Math.sqrt(Math.max(a, 1) * b), p = Math.pow(10, Math.floor(Math.log10(g)) - 1); let m = Math.round(g / p) * p; if (m <= a) m = a + Math.ceil((b - a) / 2); if (m >= b) m = b - 1; return m; };
@@ -1958,7 +1971,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   };
   async function hhPump() {
     const stopped = () => hhStop && !(hhCapStop && hhPri.has(hhQueue[0]));   // 到上限只挡后台补查，屏幕前的优先名单照查；花火限流/连续失败的暂停全部挡
-    if (hhBusy || !hhQueue.length || stopped()) return;
+    if (hhBusy || !hhOrdLoaded || !hhQueue.length || stopped()) return;
     // 同一台设备开了多个标签页：只让一个标签页补查（navigator.locks），其他标签页通过 storage 事件拿到结果；没抢到锁的只留一个 20 秒重试定时器（以前每调用一次就多一条，越积越多）
     if (navigator.locks && !hhPump.inLock) { hhBusy = true; navigator.locks.request('xtc-hh-pump', { ifAvailable: true }, async lock => { hhBusy = false; if (!lock) { clearTimeout(hhPump.retryT); hhPump.retryT = setTimeout(hhPump, 20000); return; } hhPump.inLock = true; try { await hhPump(); } finally { hhPump.inLock = false; } }); return; }
     hhBusy = true; let worked = false, skipN = 0;   // 队列空就直接返回：以前每次重画都会走到 finally 强制写一次 Gist，把写入额度耗光
@@ -1970,7 +1983,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         if (hhOrdOf(id) >= 0) { if (++skipN % 50 === 0) await new Promise(r => setTimeout(r, 0)); continue; }   // 已知的不再逐个遍历整个缓存（显示时会自动校正），批量跳过时让出主线程不卡页面
         try {
           hhQAdd(); const r = await hhJson(`${HH_API}draft/performance?upper_mid=${id}&day_range=1`);   // day_range=1 = 近30天
-          const n = num(r && r.order_cnt); hhOrd[id] = [n, Date.now()]; saveHhOrd(); hhApply(id, n); hhFailRun = 0; worked = true; hhJob.record(id, hhOrd[id]); hhJob.beat();
+          const n = num(r && r.order_cnt); hhOrd[id] = [n, Date.now()]; saveHhOrd(); if (hhOrdBC) try { hhOrdBC.postMessage([id, hhOrd[id]]); } catch (e) {} hhApply(id, n); hhFailRun = 0; worked = true; hhJob.record(id, hhOrd[id]); hhJob.beat();
           if (++hhOkRun >= 50) { hhOkRun = 0; hhBackN = 0; }
         } catch (e) {
           if (/频繁|限制|上限|limit/i.test(e.message)) { const m = HH_BACK[Math.min(hhBackN++, HH_BACK.length - 1)]; hhOkRun = 0; hhCapStop = false; hhStop = `花火提示查询太频繁，近30天商单数暂停补查 ${m} 分钟`; hhJob.notify(); setTimeout(() => { hhStop = ''; hhJob.notify(); hhPump(); schedule(); }, m * 60e3); hhQueue.unshift(id); hhQueued.add(id); }   // 留在队列和集合里，暂停结束接着查
