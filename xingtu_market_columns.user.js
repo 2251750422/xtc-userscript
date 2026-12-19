@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.65
+// @version      3.66
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.65';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.66';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1668,7 +1668,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     let relay = null, rtBase = '', rtSeq = 0, rtOk = false, rtFail = 0, rtRemote = null, rtRenderT = 0;
     const rtStates = {};   // 设备 → {st, ageAt: 收到时这条状态已过去多少毫秒（按中转时钟）, at: 本机收到的时间}
     const rtAge = x => (Date.now() - x.at) + x.ageAt;
-    const rtPick = () => { let best = null; for (const d in rtStates) { if (d === dev) continue; const x = rtStates[d]; if (x.st.idle || rtAge(x) > 30e3) continue; if (!best || d < best.st.dev) best = x; } rtRemote = best ? best.st : null; };
+    const rtPick = () => { let best = null; for (const d in rtStates) { if (d === dev) continue; const x = rtStates[d]; if (x.st.idle || rtAge(x) > 30e3) continue; const rb = x.st.label === '电脑后台', brb = best && best.st.label === '电脑后台'; if (!best || (rb && !brb) || (rb === brb && d < best.st.dev)) best = x; /* 电脑后台在线就以它为准 */ } rtRemote = best ? best.st : null; };
     const rtApply = (st, ord, now) => {
       if (!st || !st.dev) return;
       st = Object.assign({}, st, { dev: String(st.dev).slice(0, 40), label: String(st.label || '').slice(0, 10), done: +st.done || 0, tot: +st.tot || 0, ts: +st.ts || 0, stop: String(st.stop || '').slice(0, 80), idle: !!st.idle });   // 别的设备推来的数据一律清洗（数字转数字），再显示
@@ -1703,7 +1703,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       gmFetch(`${rtBase}/rt/push`, { method: 'POST', timeout: 15000, headers: { 'content-type': 'application/json', 'x-k': relay.key }, body: JSON.stringify(Object.assign({ dev, label, done: tot - hhQueue.length, tot, idle: !hhQueue.length, stop: hhStop || '' }, extra || {})) }).catch(() => {});
     };
     setTimeout(rtLoop, 2000);
-    setInterval(() => { if (hhBusy) rtPush(); }, 10e3);   // 查得慢时也每 10 秒报一次，免得被当成离线
+    setInterval(() => { if (hhBusy || (ROBOT && hhQueue.length)) rtPush(); }, 10e3);   // v3.66：电脑后台到上限暂停时也照常报状态，不然手机以为它掉线、自己接着查（同一账号等于绕过上限）   // 查得慢时也每 10 秒报一次，免得被当成离线
     const gh = async (path, opt = {}) => {
       const r = await ghFetch(path, opt);
       if (r.status === 304) return { s: 304 };
@@ -1740,9 +1740,10 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     };
     // 别的设备正在补查（心跳还新），且按设备编号该它干：返回它的进度
     const other = () => {
+      if (ROBOT) return null;   // 电脑后台只管自己查，不让给手机
       const g = remote && remote.dev && remote.dev !== dev && !remote.idle && jobFresh(remote, Date.now()) ? remote : null;
       const c = rtOk ? (rtRemote || (g && !(g.dev in rtStates) ? g : null)) : g;   // 实时通道通着就以它为准；对方还是旧版本（不走实时）才看 Gist
-      if (!c || !(!hhQueue.length || !hhBusy || c.dev < dev)) return null;
+      if (!c || !(c.label === '电脑后台' || !hhQueue.length || !hhBusy || c.dev < dev)) return null;   // 电脑后台在线：补查全交给它（它到上限暂停时本机也不接手）
       return Object.assign({}, c, { _src: c === rtRemote ? 'rt' : 'gist' });
     };
     const record = (id, v) => { delta[id] = v; rtPush({ ord: { [id]: v } }); };
@@ -1885,7 +1886,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     setTimeout(tick, 5000);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(tick, 300); });
     return {
-      can: () => !!hhJob.relay() && (!st || fresh()),
+      can: () => !!hhJob.relay(),   // v3.66：连得上中转就一律交给电脑（以电脑为准，本机不扫）
       finAll: () => { const o = {}; for (const k in finStore) if (finStore[k].done) o[k] = finStore[k]; return o; },
       mergeFin: R => {   // 云端带来的分段清单：格式对、比本机新的才收
         let got = 0, push = false; const now = Date.now(); if (!R || typeof R !== 'object') R = {};
@@ -1909,8 +1910,8 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         if (scanMoreLeft > 30 && !confirm(`交给电脑在后台完整扫描：还要扫约 ${scanMoreLeft} 页，大约消耗 ${scanMoreLeft} 次花火搜索次数。\n\n电脑扫的时候手机可以锁屏、关掉浏览器，扫到的结果会自动同步过来。确定开始吗？`)) return;
         waitSk = sk; scanMore = false; schedule();
         call('/fs/submit', { sk, url: t.url, body: Object.assign({}, t.body, { page: 1 }), by: MOB ? '手机' : '电脑' })
-          .then(r => { if (!r || !r.ok) throw new Error((r && r.msg) || '提交失败'); if (!r.robotFresh) { waitSk = ''; fullScanLocal(sk, '电脑扫描端现在不在线（电脑关机或扫描服务没开），改在本机扫描（扫描期间别切走页面、别锁屏）。'); } st = null; tick(); })
-          .catch(e => { waitSk = ''; fullScanLocal(sk, '交给电脑扫描失败（' + String(e.message || e).slice(0, 30) + '），改在本机扫描（扫描期间别切走页面、别锁屏）。'); });
+          .then(r => { if (!r || !r.ok) throw new Error((r && r.msg) || '提交失败'); st = null; tick(); })   // v3.66：电脑离线也不改本机扫，任务留在中转，电脑上线自动开扫
+          .catch(e => { waitSk = ''; schedule(); alert('交给电脑扫描失败（' + String(e.message || e).slice(0, 30) + '），稍后再点一次「完整扫描」。'); });
       },
       decorate(bv) {
         if (!bv || !bv.sk) return;
@@ -1920,7 +1921,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         if (synced(job.sk, rs)) return;   // 已全部同步到本机：照常显示「扫描完成」
         scanMore = false; rescanSk = '';
         const have = `本机已收到${bv.scanned}页、${bv.good}个`;
-        if (!fresh()) { scanText = `（已交给电脑后台扫描，但电脑扫描端离线：电脑关机或服务没开；${have}）`; scanMore = !!(bv.done && scanMoreLeft > 0); return; }   // 可以改回本机扫
+        if (!fresh()) { scanText = `（已交给电脑后台扫描，电脑扫描端暂时离线，开机后自动开始；${have}）`; return; }
         if (rb.login === false) { scanText = `（电脑扫描端的花火登录已失效，正在从「星图市场」Chrome 复制登录；${have}）`; return; }
         if (!rs) { scanText = '（已交给电脑后台扫描，等电脑开始…）'; return; }
         if (!rs.done) { scanText = `（电脑后台扫描中${rs.scanned}/${rs.scanMax || '?'}页，已找到${rs.good}个；可以锁屏、关浏览器，结果约每10分钟同步一次，${have}${rs.err ? '；' + rs.err : ''}）`; return; }
@@ -1962,7 +1963,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     hhBusy = true; let worked = false, skipN = 0;   // 队列空就直接返回：以前每次重画都会走到 finally 强制写一次 Gist，把写入额度耗光
     try {
       while (hhQueue.length && !stopped()) {
-        if (hhJob.other() && !hhPri.has(hhQueue[0])) break;   // 别的设备正在补查：不重复查，等它的结果同步过来（每 20 秒复查一次）；但眼前这几个本机直接查
+        { const o = hhJob.other(); if (o && (o.label === '电脑后台' || !hhPri.has(hhQueue[0]))) break; }   // v3.66：电脑后台在线时屏幕上这几个也交给它，本机一个都不查   // 别的设备正在补查：不重复查，等它的结果同步过来（每 20 秒复查一次）；但眼前这几个本机直接查
         if (!hhPri.has(hhQueue[0])) { const cw = hhCapWait(); if (cw) { hhStop = cw[0]; hhCapStop = true; hhJob.notify(); setTimeout(() => { hhStop = ''; hhCapStop = false; hhJob.notify(); hhPump(); schedule(); }, cw[1]); break; } }
         const id = hhQueue.shift(); hhQueued.delete(id); hhPri.delete(id);   // 出队即移出（优先名单也移出、不补位），3 天后过期能重新排队（以前留在集合里，过期后永远「查询中」）
         if (hhOrdOf(id) >= 0) { if (++skipN % 50 === 0) await new Promise(r => setTimeout(r, 0)); continue; }   // 已知的不再逐个遍历整个缓存（显示时会自动校正），批量跳过时让出主线程不卡页面
