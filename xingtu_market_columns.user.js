@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.63
+// @version      3.64
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.63';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.64';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1485,7 +1485,8 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       let size = 0, cut = now - KEEP_GIST;
       for (const p of all) { size += JSON.stringify(p[1]).length + p[0].length + 20; if (size > GIST_MAX) { cut = p[2]; break; } pages.push(p); }
       const keys = new Set(pages.map(p => p[0].slice(0, p[0].lastIndexOf('#'))));
-      return { v: 1, ord, pages, cut, totals: [...totals].filter(([k]) => keys.has(k)), clr: grpClr };
+      let rfin = {}; try { rfin = rScan.finAll(); } catch (e) {}   // 电脑分段扫描的分段清单也放云端：手机连不上中转也能拼出完整名单
+      return { v: 1, ord, pages, cut, totals: [...totals].filter(([k]) => keys.has(k)), clr: grpClr, rfin };
     };
     const read = async cond => {
       const r = await gh('/gists/' + await ensureC(), cond && etag ? { headers: { 'If-None-Match': etag } } : {});
@@ -1521,6 +1522,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       const cut = Math.max(now - KEEP_GIST, +R.cut || 0);   // 云端故意不放的旧页不算「云端缺」，不然每次都触发上传
       if (!push) for (const [k] of pageCache) { const lt = pageTs.get(k) || 0; if (lt > cut && (!rp.has(k) || rp.get(k)[1] < lt)) { push = true; break; } }
       for (const [k, v] of (Array.isArray(R.totals) ? R.totals : []).filter(x => Array.isArray(x) && Number.isFinite(+x[1])).map(x => [String(x[0]), +x[1]])) { const rt = rp.has(k + '#1') ? rp.get(k + '#1')[1] : 0; if (!totals.has(k) || rt > (p1Ts.get(k) || 0)) totals.set(k, v); }   // 总人数跟着第 1 页走：云端第 1 页更新就用云端的
+      try { const fr = rScan.mergeFin(R.rfin); if (fr.push) push = true; if (fr.got) { gotP++; } } catch (e) {}
       if (gotO) writeHhOrd();   // 直接写，不走 saveHhOrd（免得刚拉下来又标记待上传）
       if (gotP || dropP) savePageCache();
       if (gotO || gotP) { stat = `已从云端同步 ${gotO} 个商单数、${gotP} 页列表`; console.log('[收入视角] ' + stat); schedule(); }
@@ -1754,7 +1756,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // 电脑上的扫描机器人（tools/xingtu/robot/robot.js，无窗口 Chrome + 本插件）照原来的完整扫描逻辑扫完、补查商单数，列表页经「扫描数据」Gist 同步回来。
   // 显示的进度都是机器人报来的真实页数，不推算；电脑离线时照实说，并允许改回本机扫
   const rScan = (() => {
-    const none = { can: () => false, busy: () => false, finals: () => null, submit() {}, decorate() {} };
+    const none = { can: () => false, busy: () => false, finals: () => null, submit() {}, decorate() {}, finAll: () => ({}), mergeFin: () => ({}) };
     if (SITE !== 'hh') return none;
     if (ROBOT) {
       // 机器人：花火一组条件最多只给 10000 人（500 页）。到了上限就把报价区间对半拆开分别扫，直到每段都扫得全；手机按「拼接报价区间」把各段合成完整名单
@@ -1823,7 +1825,10 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         },
         retry() { if (job && job.dead) { const j = { id: job.id, body: reqTpl.get(view.fk).body, url: reqTpl.get(view.fk).url }; this.start(j); } },
       };
-      return none;
+      return Object.assign({}, none, {
+        finAll: () => (job && job.done && job.finals.length ? { [job.sk]: { f: job.finals, done: true, ts: job.doneAt } } : {}),
+        mergeFin: R => { const o = R && typeof R === 'object' ? R[job && job.sk] : null; return { push: !!(job && job.done && job.finals.length && (!o || JSON.stringify(o.f) !== JSON.stringify(job.finals))) }; },
+      });
     }
     let st = null, err = '', pollT = 0, lastPull = 0, waitSk = '', lastSig = '';
     const call = async (path, body) => {
@@ -1868,6 +1873,16 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(tick, 300); });
     return {
       can: () => !!hhJob.relay() && (!st || fresh()),
+      finAll: () => { const o = {}; for (const k in finStore) if (finStore[k].done) o[k] = finStore[k]; return o; },
+      mergeFin: R => {   // 云端带来的分段清单：格式对、比本机新的才收
+        let got = 0, push = false; const now = Date.now(); if (!R || typeof R !== 'object') R = {};
+        for (const k in R) { const o = R[k]; if (typeof k !== 'string' || k.length > 20000 || !o || !Array.isArray(o.f) || !o.f.length || o.f.length > 2000 || !Number.isFinite(+o.ts) || now - o.ts > 30 * 864e5) continue;
+          if (!o.f.every(x => Array.isArray(x) && x.length === 5 && x.every(v => v === null || Number.isFinite(v)))) continue;
+          const l = finStore[k]; if (!l || l.ts < +o.ts) { finStore[k] = { f: o.f, done: !!o.done, ts: +o.ts }; got++; } }
+        for (const k in finStore) if (finStore[k].done && (!R[k] || +R[k].ts < finStore[k].ts)) push = true;
+        if (got) { const ks = Object.keys(finStore).sort((a, b) => finStore[b].ts - finStore[a].ts); for (const k of ks.slice(10)) delete finStore[k]; try { localStorage.setItem(FIN_KEY, JSON.stringify(finStore)); } catch (e) {} schedule(); }
+        return { got, push };
+      },
       finals: sk => { const o = finStore[sk]; return o && o.f && Date.now() - o.ts < 30 * 864e5 ? o.f : null; },
       busy(sk) { const job = st && st.job; return !!(job && job.sk === sk && fresh() && !synced(sk, curOf())); },   // 电脑正在扫这组：本机别重复去扫   // 还没问过中转时先试着提交，电脑不在线再退回本机
       submit(sk) {
