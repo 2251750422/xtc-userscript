@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.64
+// @version      3.65
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.64';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.65';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1270,8 +1270,21 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     return gfk + (exp ? '|exp' : '');
   }
   // 花火子区间查询（v3.63 电脑后台扫描用）：s = [报价下限, 报价上限(-1=不封顶), 粉丝下限, 粉丝上限]；报价下限为 null 表示不改报价
+  // v3.65：两组花火条件「实质相同」吗——只比真正影响结果的筛选项；排序、每页条数、手机版多带的空参数都不看
+  const HH_NOISE = new Set(['page', 'size', 'page_size', 'request_id', 'order_by', 'sort', 'label_array', 'cpm_type', 'cpm_cycle', 'cpc_traffic_type', 'cpc_cycle', 'cpe_traffic_type', 'cpe_cycle', 'play_median_traffic_type', 'play_median_cycle', 'use_dynamic_score', 'control_group', 'marketing_target', 'panel_type', 'has_condition', 'av_honor', 'is_x_plan_better_up', 'goods_ctr_type']);
+  const hhEmpty = v => v == null || v === '' || v === 0 || v === '0' || v === false || (Array.isArray(v) && !v.length);
+  const hhNormV = v => Array.isArray(v) ? v.map(hhNormV) : v && typeof v === 'object' ? Object.keys(v).sort().filter(k => !hhEmpty(v[k])).map(k => [k, hhNormV(v[k])]) : (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) ? +v : v);
+  const hhNormC = new Map();
+  function hhNorm(sk) {
+    if (hhNormC.has(sk)) return hhNormC.get(sk);
+    let r = sk; try { const b = JSON.parse(sk), o = {}; for (const k in b) if (!HH_NOISE.has(k) && !hhEmpty(b[k])) o[k] = b[k]; r = JSON.stringify(hhNormV(o)); } catch (e) {}
+    if (hhNormC.size > 500) hhNormC.clear(); hhNormC.set(sk, r); return r;
+  }
+  const hhSame = (a, b) => !!a && !!b && (a === b || hhNorm(a) === hhNorm(b));
   function hhSubKey(sk, s) {
-    const t = reqTpl.get(sk); if (!t || !t.body) return null;
+    let t = reqTpl.get(sk);
+    if ((!t || !t.body) && SITE === 'hh') { try { const b = JSON.parse(sk), any = [...reqTpl.values()].find(x => x && x.url && /upper_square\/search/.test(x.url)); if (b && typeof b === 'object' && any) { t = { url: any.url, headers: any.headers, body: Object.assign({ page: 1, size: 20 }, b) }; reqTpl.set(sk, t); } } catch (e) {} }   // 电脑扫的那组本机没搜过：用条件本身补一个模板
+    if (!t || !t.body) return null;
     const b = JSON.parse(JSON.stringify(t.body));
     if (s[0] != null && (b.price_info || [])[0]) b.price_info = [Object.assign({}, b.price_info[0], { price_min: s[0], price_max: s[1] < 0 ? 99999999 : s[1] })];
     b.min_fans_num = s[2]; b.max_fans_num = s[3];
@@ -1340,7 +1353,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   function buildView() {
     if (!view || !hideZero) { if (SITE === 'hh') srcPage.forEach(hhSyncOrd); return { rows: srcPage.filter(a => !isBlocked(a)), done: true, scanned: 0 }; }
     const { limit } = view; const fk = scanKey(view.fk); const need = limit;   // 不分页：至少凑满一屏，其余靠「完整扫描」
-    if (SITE === 'hh') { let fin = null; try { fin = rScan.finals(fk); } catch (e) {} if (fin && fin.length) return buildRobotView(fk, limit, fin); }
+    if (SITE === 'hh') { let r = null; try { r = rScan.finFor(fk); } catch (e) {} if (r && r.f.length) return buildRobotView(r.sk, r.l || 20, r.f); }   // 电脑扫过实质相同的条件：直接用电脑的结果（按电脑的每页条数拼）
     const plan = compositePlan(fk, limit); if (plan) return buildComposite(fk, limit, plan);
     const max = scanLimit.get(fk) || MAX_SCAN;
     const total = totals.get(fk); const lastPage = total != null ? Math.max(1, Math.ceil(total / limit)) : Infinity;
@@ -1756,7 +1769,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // 电脑上的扫描机器人（tools/xingtu/robot/robot.js，无窗口 Chrome + 本插件）照原来的完整扫描逻辑扫完、补查商单数，列表页经「扫描数据」Gist 同步回来。
   // 显示的进度都是机器人报来的真实页数，不推算；电脑离线时照实说，并允许改回本机扫
   const rScan = (() => {
-    const none = { can: () => false, busy: () => false, finals: () => null, submit() {}, decorate() {}, finAll: () => ({}), mergeFin: () => ({}) };
+    const none = { can: () => false, busy: () => false, finals: () => null, submit() {}, decorate() {}, finAll: () => ({}), mergeFin: () => ({}), finFor: () => null };
     if (SITE !== 'hh') return none;
     if (ROBOT) {
       // 机器人：花火一组条件最多只给 10000 人（500 页）。到了上限就把报价区间对半拆开分别扫，直到每段都扫得全；手机按「拼接报价区间」把各段合成完整名单
@@ -1826,7 +1839,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         retry() { if (job && job.dead) { const j = { id: job.id, body: reqTpl.get(view.fk).body, url: reqTpl.get(view.fk).url }; this.start(j); } },
       };
       return Object.assign({}, none, {
-        finAll: () => (job && job.done && job.finals.length ? { [job.sk]: { f: job.finals, done: true, ts: job.doneAt } } : {}),
+        finAll: () => (job && job.done && job.finals.length ? { [job.sk]: { f: job.finals, done: true, ts: job.doneAt, l: view.limit } } : {}),
         mergeFin: R => { const o = R && typeof R === 'object' ? R[job && job.sk] : null; return { push: !!(job && job.done && job.finals.length && (!o || JSON.stringify(o.f) !== JSON.stringify(job.finals))) }; },
       });
     }
@@ -1839,7 +1852,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     const fresh = () => !!(st && st.robot && st.robotFresh);
     const curOf = () => { const job = st && st.job, rb = st && st.robot; return job && rb && rb.cur && rb.cur.id === job.id ? rb.cur : null; };
     // 电脑扫完的每一段报价区间，本机都已经收齐了吗（经 Gist 同步过来）
-    const synced = (sk, rs) => !!(rs && rs.done && view && (rs.finals || []).length && rs.finals.every(f => { const k = hhSubKey(sk, f); return !!k && groupComplete(k, view.limit, true); }));
+    const synced = (sk, rs) => !!(rs && rs.done && view && (rs.finals || []).length && rs.finals.every(f => { const k = hhSubKey(sk, f); return !!k && groupComplete(k, 20, true); }));
     // 电脑扫出的分段清单存本机（中转重启、电脑换了任务也还能拼）：条件 → {f: 分段, done, ts}
     const FIN_KEY = 'xtcols_rfin_v1';
     const finStore = (() => { try { return JSON.parse(localStorage.getItem(FIN_KEY) || '{}') || {}; } catch (e) { return {}; } })();
@@ -1858,7 +1871,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
           const job = st.job; if (job && waitSk && job.sk === waitSk) waitSk = '';
           const rs = job && st.robot && st.robot.cur && st.robot.cur.id === job.id ? st.robot.cur : null;
           if (rs && (rs.finals || []).length) saveFin(job.sk, rs);
-          if (job && view && job.sk === scanKey(view.fk)) {
+          if (job && view && hhSame(job.sk, scanKey(view.fk))) {
             next = document.visibilityState === 'visible' ? 5000 : 60e3;
             if (Date.now() - lastPull > 60e3) { lastPull = Date.now(); hhCacheSync.pull(); }   // 电脑扫的页经 Gist 过来：看着时每分钟拉一次（没变化 GitHub 回 304）
             if (rs && rs.done) next = document.visibilityState === 'visible' ? 20e3 : 120e3;
@@ -1878,13 +1891,19 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         let got = 0, push = false; const now = Date.now(); if (!R || typeof R !== 'object') R = {};
         for (const k in R) { const o = R[k]; if (typeof k !== 'string' || k.length > 20000 || !o || !Array.isArray(o.f) || !o.f.length || o.f.length > 2000 || !Number.isFinite(+o.ts) || now - o.ts > 30 * 864e5) continue;
           if (!o.f.every(x => Array.isArray(x) && x.length === 5 && x.every(v => v === null || Number.isFinite(v)))) continue;
-          const l = finStore[k]; if (!l || l.ts < +o.ts) { finStore[k] = { f: o.f, done: !!o.done, ts: +o.ts }; got++; } }
+          const l = finStore[k]; if (!l || l.ts < +o.ts) { finStore[k] = { f: o.f, done: !!o.done, ts: +o.ts, l: o.l > 0 && o.l <= 100 ? +o.l : 20 }; got++; } }
         for (const k in finStore) if (finStore[k].done && (!R[k] || +R[k].ts < finStore[k].ts)) push = true;
         if (got) { const ks = Object.keys(finStore).sort((a, b) => finStore[b].ts - finStore[a].ts); for (const k of ks.slice(10)) delete finStore[k]; try { localStorage.setItem(FIN_KEY, JSON.stringify(finStore)); } catch (e) {} schedule(); }
         return { got, push };
       },
+      finFor: sk => {   // 本机这组条件对应的电脑分段：先找完全一样的，再找实质相同的（最新的优先）
+        const ok = k => { const o = finStore[k]; return o && o.f && o.f.length && Date.now() - o.ts < 30 * 864e5; };
+        if (ok(sk)) return { sk, f: finStore[sk].f, l: finStore[sk].l || 20 };
+        const ks = Object.keys(finStore).filter(k => ok(k) && hhSame(k, sk)).sort((a, b) => finStore[b].ts - finStore[a].ts);
+        return ks.length ? { sk: ks[0], f: finStore[ks[0]].f, l: finStore[ks[0]].l || 20 } : null;
+      },
       finals: sk => { const o = finStore[sk]; return o && o.f && Date.now() - o.ts < 30 * 864e5 ? o.f : null; },
-      busy(sk) { const job = st && st.job; return !!(job && job.sk === sk && fresh() && !synced(sk, curOf())); },   // 电脑正在扫这组：本机别重复去扫   // 还没问过中转时先试着提交，电脑不在线再退回本机
+      busy(sk) { const job = st && st.job; return !!(job && hhSame(job.sk, sk) && fresh() && !synced(job.sk, curOf())); },   // 电脑正在扫这组：本机别重复去扫   // 还没问过中转时先试着提交，电脑不在线再退回本机
       submit(sk) {
         const t = reqTpl.get(sk); if (!t || !t.body) { fullScanLocal(sk); return; }
         if (scanMoreLeft > 30 && !confirm(`交给电脑在后台完整扫描：还要扫约 ${scanMoreLeft} 页，大约消耗 ${scanMoreLeft} 次花火搜索次数。\n\n电脑扫的时候手机可以锁屏、关掉浏览器，扫到的结果会自动同步过来。确定开始吗？`)) return;
@@ -1896,9 +1915,9 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       decorate(bv) {
         if (!bv || !bv.sk) return;
         if (waitSk === bv.sk) { scanMore = false; rescanSk = ''; scanText = '（正在把完整扫描交给电脑…）'; return; }
-        const job = st && st.job; if (!job || job.sk !== bv.sk) return;
+        const job = st && st.job; if (!job || !hhSame(job.sk, bv.sk)) return;
         const rb = st.robot || {}, rs = curOf();
-        if (synced(bv.sk, rs)) return;   // 已全部同步到本机：照常显示「扫描完成」
+        if (synced(job.sk, rs)) return;   // 已全部同步到本机：照常显示「扫描完成」
         scanMore = false; rescanSk = '';
         const have = `本机已收到${bv.scanned}页、${bv.good}个`;
         if (!fresh()) { scanText = `（已交给电脑后台扫描，但电脑扫描端离线：电脑关机或服务没开；${have}）`; scanMore = !!(bv.done && scanMoreLeft > 0); return; }   // 可以改回本机扫
