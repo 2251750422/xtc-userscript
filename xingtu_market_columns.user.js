@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.74
+// @version      3.75
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.74';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.75';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -698,6 +698,8 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub「修改 Gist」整个账号 100 次/小时。计数存 localStorage（按域名分开、同站点各标签页合计）：每个站点每小时最多 GW_MAX 次，2 台设备 × 2 个站点 × 25 = 100，不超账号上限。
   // 补查心跳、扫描数据同步只能用到 GW_MAX-GW_RESERVE 次（gwTake(GW_RESERVE)），最后 GW_RESERVE 次只给收藏同步
   const GW_KEY = 'xtcols_gw', GW_MAX = ROBOT ? 20 : 25, GW_RESERVE = 6;   // 后台扫描机器人少给一点，账号总额度 100 次/小时
+  const NETERR = /Failed to fetch|NetworkError|Load failed|network|timeout|aborted/i;
+  const gwGive = () => { try { const a = JSON.parse(localStorage.getItem(GW_KEY) || '[]'); if (Array.isArray(a) && a.length) { a.pop(); localStorage.setItem(GW_KEY, JSON.stringify(a)); } } catch (e) {} };   // 退还刚才 gwTake 记的一次
   const gwTake = (reserve = 0) => { let a = []; try { a = JSON.parse(localStorage.getItem(GW_KEY) || '[]'); } catch (e) {} if (!Array.isArray(a)) a = []; const now = Date.now(); a = a.filter(t => now - t < 3600e3); if (a.length >= GW_MAX - reserve) return false; a.push(now); try { localStorage.setItem(GW_KEY, JSON.stringify(a)); } catch (e) {} return true; };
   // 收藏 / 扫描数据 / 补查进度三个 Gist 共用：列出账号下的 Gist，同名的取最早建的那个（两台设备同时首次运行各建一个时自动归一）；一个都没有就新建（gh 是各自的请求函数）
   // 返回 {id, listed, changed}：listed=false 表示列表没读到、先用记住的 cur；changed=换成了另一个 Gist
@@ -1443,15 +1445,17 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // v3.68：商单数改存 IndexedDB（以前存 localStorage，最多 2 万条，5 万人的完整扫描存不下）。启动时异步读入，读完之前不写、不排队补查
   const hhOrd = {}; let hhOrdLoaded = false;
   const hhOrdBC = typeof BroadcastChannel === 'function' ? new BroadcastChannel('xtc-ord-' + SITE) : null;   // 同设备其他标签页查到的结果（以前靠 localStorage 的 storage 事件）
-  const hhOrdReady = idb.get('hhord').then(v => {
+  let hhOrdNoWrite = false;   // v3.75：IndexedDB 读不出来时只在内存里用，不写回（以前读失败当成空表，把几万条商单数写成 0 条）
+  const hhOrdGet = async () => { for (let i = 0; ; i++) { try { return await idb.get('hhord', true); } catch (e) { if (i >= 2) { hhOrdNoWrite = true; console.warn('[收入视角] 商单数缓存读取失败，本次不写回', e); return undefined; } await new Promise(r => setTimeout(r, 3000)); } } };
+  const hhOrdReady = hhOrdGet().then(v => {
     const now = Date.now(); let o = v && typeof v === 'object' ? v : null;
     if (!o) try { o = JSON.parse(localStorage.getItem(HH_ORD_KEY) || '{}'); } catch (e) { o = {}; }   // 老版本存在 localStorage 里的搬过来
     for (const k in o) { const x = okOrd(k, o[k], now); if (x && (!hhOrd[k] || hhOrd[k][1] < x[1])) hhOrd[k] = x; }
-  }).catch(() => {}).then(() => { hhOrdLoaded = true; writeHhOrd(true); try { localStorage.removeItem(HH_ORD_KEY); } catch (e) {} try { schedule(); hhPump(); } catch (e) {} });
+  }).catch(e => { hhOrdNoWrite = true; console.warn('[收入视角] 商单数缓存读入出错，本次不写回', e); }).then(() => { hhOrdLoaded = true; writeHhOrd(true); try { localStorage.removeItem(HH_ORD_KEY); } catch (e) {} try { schedule(); hhPump(); } catch (e) {} });
   let hhOrdT = 0;   // 整张表有几百 KB：合并 1.5 秒内的多次改动只写一次 localStorage（以前每查一个、每收到一条实时结果都整表写一遍）
   const HH_ORD_MAX = 300000;   // v3.68：存 IndexedDB 后不再和 localStorage 抢 5MB，上限放宽到 30 万
   const trimHhOrd = max => { const ks = Object.keys(hhOrd); if (ks.length > max) for (const k of ks.sort((a, b) => hhOrd[a][1] - hhOrd[b][1]).slice(0, ks.length - max)) delete hhOrd[k]; };
-  const writeHhOrd = now => { clearTimeout(hhOrdT); hhOrdT = 0; const go = () => { hhOrdT = 0; if (!hhOrdLoaded) return; trimHhOrd(HH_ORD_MAX); idb.set('hhord', hhOrd); }; if (now) go(); else hhOrdT = setTimeout(go, 5000); };
+  const writeHhOrd = now => { clearTimeout(hhOrdT); hhOrdT = 0; const go = () => { hhOrdT = 0; if (!hhOrdLoaded || hhOrdNoWrite) return; trimHhOrd(HH_ORD_MAX); idb.set('hhord', hhOrd); }; if (now) go(); else hhOrdT = setTimeout(go, 5000); };
   lsEvict.push(() => { localStorage.removeItem('xtcols_inds'); localStorage.removeItem(MCN_CACHE_KEY); localStorage.removeItem(MCN_TS_KEY); },
     () => { try { localStorage.removeItem(HH_ORD_KEY); } catch (e) {} });   // 写满时先删可再生的缓存（行业列表、MCN），还不够再把商单数缓存砍到最新 5000 条（本来就不到 5000 条就不动；正在写的就是它时只砍内存，由 lsSet 重新生成）
   PW.addEventListener('pagehide', () => { if (hhOrdT) writeHhOrd(true); });
@@ -1480,7 +1484,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     const FILE = 'xtc_hhcache.json', KEEP = HH_ORD_TTL, KEEP_PG = CACHE_DAYS * DAY, KEEP_GIST = 7 * DAY, GIST_MAX = 90e6, PART = 7e6, PARTF = i => 'xtc_hhcache_' + i + '.json';   // v3.63：压缩后按 7MB 拆成多个文件（Gist 单文件超 10MB 读不出）   // 商单数只信 3 天；列表页和本地缓存一样留 30 天
     const tok = ghTok, gid = () => localStorage.getItem('xtcols_gist') || '';
     let parts = [];   // 云端现有的分片文件名
-    let etag = '', busy = null, dirtyT = 0, lastPush = 0, isDirty = false, back = 0, stat = '', n401 = 0, dead = false, dropOld = false, netFail = 0;   // netFail：连续几次网络不通（手机切回前台那一刻网络常常还没恢复）
+    let etag = '', busy = null, dirtyT = 0, lastPush = 0, isDirty = false, back = 0, stat = '', n401 = 0, dead = false, dropOld = false, netFail = 0, dirtyAt = 0;   // netFail：连续几次网络不通（手机切回前台那一刻网络常常还没恢复）
     // 扫描数据单独放一个 Gist（以前和收藏共用：每推一次 1MB 的扫描数据，所有设备 4 秒一轮的收藏轮询都要整份重新下载）
     const CDESC = '收入视角·扫描数据（请勿删除）', CKEY = 'xtcols_cachegist';
     let cgid = localStorage.getItem(CKEY) || '', cgidP = null;
@@ -1507,7 +1511,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       // 云端只放最近 7 天、最多约 90MB（压缩后约 20MB，拆成几个文件）的列表页，新的优先：GitHub Gist 单文件超过 10MB 就读不出来了（v3.63）
       const all = []; for (const [k, l] of pageCache) { const ts = pageTs.get(k) || 0; if (now - ts < KEEP_GIST) all.push([k, l, ts]); }
       all.sort((a, b) => b[2] - a[2]);
-      let size = 0, cut = now - KEEP_GIST;
+      let size = 0, cut = Math.floor((now - KEEP_GIST) / 36e5) * 36e5;   // v3.75：取整到小时，数据没变时快照逐字节相同，不重送中转、手机也不重下（merge 里还会和 now-7天 取大，不影响结果）
       for (const p of all) { size += JSON.stringify(p[1]).length + p[0].length + 20; if (size > GIST_MAX) { cut = p[2]; break; } pages.push(p); }
       const keys = new Set(pages.map(p => p[0].slice(0, p[0].lastIndexOf('#'))));
       let rfin = {}; try { rfin = rScan.finAll(); } catch (e) {}   // 电脑分段扫描的分段清单也放云端：手机连不上中转也能拼出完整名单
@@ -1569,19 +1573,27 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       if (gotO || gotP) { stat = `已从云端同步 ${gotO} 个商单数、${gotP} 页列表`; console.log('[收入视角] ' + stat); schedule(); }
       return { push, got: gotO + gotP };
     };
+    // v3.73：电脑把同一份快照交给本机中转，手机优先从中转下载。v3.75：送失败的留着下次同步补送（以前失败就算了，中转一直是旧版，手机也就一直旧）；内容没变不重送
+    let relayQ = null, relaySent = '';
+    const postRelay = async () => { if (!relayQ) return; const q = relayQ;
+      try { const r = await gmFetch('http://127.0.0.1:17893/hh/cache', { method: 'POST', timeout: 120000, headers: { 'content-type': 'application/json' }, body: JSON.stringify(q) }); if (r.ok && relayQ === q) { relayQ = null; relaySent = q.b64; } } catch (e) {} };
     const write = async () => {
       const b64 = await gz(JSON.stringify(snapshot())), n = Math.max(1, Math.ceil(b64.length / PART)), id = Date.now().toString(36), files = {};
-      if (ROBOT) try { await gmFetch('http://127.0.0.1:17893/hh/cache', { method: 'POST', timeout: 120000, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, ts: Date.now(), b64 }) }); } catch (e) {}   // v3.73：同一份快照交给本机中转，手机优先从中转下载
+      if (ROBOT && b64 !== relaySent) { relayQ = { id, ts: Date.now(), b64 }; await postRelay(); }
       if (!gwTake(GW_RESERVE)) throw new Error('本设备本小时 GitHub 写入次数已用完，稍后自动补传');
       files[FILE] = { content: JSON.stringify(n > 1 ? { v: 1, ts: Date.now(), id, parts: n, gz: b64.slice(0, PART) } : { v: 1, ts: Date.now(), gz: b64 }) };
       for (let i = 1; i < n; i++) files[PARTF(i)] = { content: id + ':' + b64.slice(i * PART, (i + 1) * PART) };
       for (const p of parts) if (!files[p]) files[p] = null;   // 上次多出来的分片删掉
-      await gh('/gists/' + await ensureC(), { method: 'PATCH', body: JSON.stringify({ files }) }); parts = Object.keys(files).filter(p => files[p] && p !== FILE); etag = ''; lastPush = Date.now(); isDirty = false; };
+      try { await gh('/gists/' + await ensureC(), { method: 'PATCH', body: JSON.stringify({ files }) }); } catch (e) { if (NETERR.test(String(e && (e.message || e)))) gwGive(); throw e; }   // v3.75：请求根本没发出去就退还额度（以前断网重试几次就把本小时额度耗光，补查心跳也跟着发不出去）
+      parts = Object.keys(files).filter(p => files[p] && p !== FILE); etag = ''; lastPush = Date.now(); isDirty = false; };
     const sync = (cond, force) => busy || (busy = (async () => {
       try {
         if (!tok()) { setSt('云同步未开启（本设备没有 GitHub 令牌）'); return; }
         if (dead) { setSt('云同步：GitHub 令牌失效，已停止（重新打开一次 #xtcgh= 链接即可恢复）'); return; }
-        if (Date.now() < back) return;
+        if (ROBOT) await postRelay();
+        if (Date.now() < back) {   // v3.75：GitHub 限流退避期间，手机照样从电脑中转拿数据（两边额度无关）
+          if (SITE === 'hh' && !ROBOT) { await pcReady; const R = await readRelay().catch(() => undefined); if (R) { const m = merge(R); if (m.got) setSt('云同步 ✓ ' + hm(Date.now()) + ` 拉取${m.got}条`); } }
+          return; }
         await pcReady;
         let R = await read(cond); let m = { push: isDirty, got: 0 };
         if (R) m = merge(R);
@@ -1592,14 +1604,14 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         netFail = 0; setSt('云同步 ✓ ' + hm(Date.now()) + (m.got ? ` 拉取${m.got}条` : '') + (pushed ? ' 已上传' : ''));
         if (m.push && !pushed) { clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 10 * 60e3 - (Date.now() - lastPush) + 1000); }
       } catch (e) { etag = '';
-        if (/Failed to fetch|NetworkError|Load failed|network|timeout|aborted/i.test(String(e && (e.message || e)))) {   // v3.72：网络类失败几秒后自动重试，连续 3 次才提示（以前原样显示英文 Failed to fetch，还要等 5 分钟才重试）
-          netFail++; clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(true), Math.min(60e3, 4000 * netFail));
+        if (NETERR.test(String(e && (e.message || e)))) {   // v3.72：网络类失败几秒后自动重试，连续 3 次才提示（以前原样显示英文 Failed to fetch，还要等 5 分钟才重试）
+          netFail++; clearTimeout(dirtyT); dirtyAt = Date.now() + Math.min(60e3, 4000 * netFail); dirtyT = setTimeout(() => sync(true), dirtyAt - Date.now());
           if (netFail >= 3) setSt('云同步：网络暂时不通，正在自动重试'); return;
         }
         if (/写入次数已用完|预算/.test(e.message)) { back = Date.now() + 5 * 60e3; clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 5 * 60e3 + 1000); } setSt('云同步：' + String(e.message || e).slice(0, 34)); console.warn('[收入视角] 扫描数据云同步失败', e); }
       finally { busy = null; }
     })());
-    const dirty = () => { isDirty = true; clearTimeout(dirtyT); dirtyT = setTimeout(() => sync(false), 120e3); };
+    const dirty = () => { isDirty = true; if (dirtyT && dirtyAt && dirtyAt <= Date.now() + 120e3) return; clearTimeout(dirtyT); dirtyAt = 0; dirtyT = setTimeout(() => sync(false), 120e3); };   // v3.75：已经排了更早的一次（断网重试）就不往后推（以前机器人每查一个就推迟 2 分钟，断网重试永远轮不到、提示也出不来）
     setTimeout(() => sync(false), 4000);
     setInterval(() => { if (document.visibilityState === 'visible') sync(true); }, 5 * 60e3);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (isDirty && Date.now() - lastPush > 3 * 60e3) sync(false, true); } else sync(true); });   // 切走页面也至少间隔 3 分钟，手机频繁切 App 不会耗光写入额度
@@ -1736,7 +1748,11 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         } catch (e) { rtOk = false; rtBase = ''; rtRemote = null; rtFail++; putHhLoading(); await zz(Math.min(30000, 3000 * rtFail)); }
       }
     };
-    const prog = () => { let tot = Math.max(hhTotal, hhQueue.length), done = tot - hhQueue.length; if (ROBOT && hhRobotProg) try { const g = hhRobotProg(); if (g) { done = g[0]; tot = g[1]; } } catch (e) {} return [done, tot]; };   // 实时通道和 Gist 心跳用同一个口径
+    const prog = () => { let tot = Math.max(hhTotal, hhQueue.length), done = tot - hhQueue.length;
+      if (ROBOT && hhRobotProg) { let g = null; try { g = hhRobotProg(); } catch (e) {}
+        if (g) { try { localStorage.setItem('xtcols_hhprog', JSON.stringify(g)); } catch (e) {} return g; }
+        try { const o = JSON.parse(localStorage.getItem('xtcols_hhprog') || 'null'); if (Array.isArray(o) && o.length === 2) return o; } catch (e) {} }   // v3.75：页面重开、整批还没重新扫完时报上次的整批进度（以前退回「本次页面队列」口径，手机先闪 1/49313）
+      return [done, tot]; };   // 实时通道和 Gist 心跳用同一个口径   // 实时通道和 Gist 心跳用同一个口径
     const rtPush = extra => {
       if (!relay || !rtBase) return; const [done, tot] = prog();
       gmFetch(`${rtBase}/rt/push`, { method: 'POST', timeout: 15000, headers: { 'content-type': 'application/json', 'x-k': relay.key }, body: JSON.stringify(Object.assign({ dev, label, done, tot, idle: !hhQueue.length, stop: hhStop || '' }, extra || {})) }).catch(() => {});
@@ -2076,7 +2092,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // 节流（最多 3 秒写一次）而不是去抖：后台一直在查时去抖会一直推迟，关掉页面就全丢了
   const saveSince = now => { if (sinceSaveT && !now) return; clearTimeout(sinceSaveT); sinceSaveT = setTimeout(() => { sinceSaveT = 0; const ks = Object.keys(sinceCache); if (ks.length > SINCE_MAX) for (const k of ks.sort((a, b) => sinceCache[a].at - sinceCache[b].at).slice(0, ks.length - SINCE_MAX)) delete sinceCache[k]; try { localStorage.setItem(SINCE_KEY, JSON.stringify(sinceCache)); } catch (e) {} }, now ? 0 : 3000); };
   PW.addEventListener('pagehide', () => { if (sinceSaveT) { clearTimeout(sinceSaveT); sinceSaveT = 0; try { localStorage.setItem(SINCE_KEY, JSON.stringify(sinceCache)); } catch (e) {} } });
-  const sinceMonths = t => { const d0 = new Date(t * 1000), d1 = new Date(); let m = (d1.getFullYear() - d0.getFullYear()) * 12 + d1.getMonth() - d0.getMonth(); if (d1.getDate() < d0.getDate()) m--; return Math.max(0, m); };
+  const sinceMonths = t => { const d0 = new Date(t * 1000 + 288e5), d1 = new Date(Date.now() + 288e5); let m = (d1.getUTCFullYear() - d0.getUTCFullYear()) * 12 + d1.getUTCMonth() - d0.getUTCMonth(); if (d1.getUTCDate() < d0.getUTCDate()) m--; return Math.max(0, m); };   // 北京时间
   const sinceFmt = t => { const m = sinceMonths(t); if (m < 1) return '不足1个月'; const y = Math.floor(m / 12), mo = m % 12; return y ? `${y}年${String(mo).padStart(2, '0')}个月` : `${mo}个月`; };
   const ymd = t => { const d = new Date(t * 1000 + 288e5); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); };
   function sinceCell(id) {
@@ -2185,7 +2201,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   function homeCards(list, from, biz, inf, dd) {
     const may = id => !!(dd && dd.maybe && dd.maybe.has(id));
     const dur = n => { n = vn(n); const h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), x = String(n % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${String(m).padStart(2, '0')}:${x}`; };
-    const when = t => { const d0 = new Date(vn(t) * 1000), diff = Date.now() - d0; if (diff < 864e5) return Math.max(1, Math.floor(diff / 36e5)) + '小时前'; return (d0.getFullYear() === new Date().getFullYear() ? '' : d0.getFullYear() + '年') + (d0.getMonth() + 1) + '月' + d0.getDate() + '日'; };
+    const when = t => { const diff = Date.now() - vn(t) * 1000; if (diff < 864e5) return Math.max(1, Math.floor(diff / 36e5)) + '小时前'; const d0 = new Date(vn(t) * 1000 + 288e5); return (d0.getUTCFullYear() === new Date(Date.now() + 288e5).getUTCFullYear() ? '' : d0.getUTCFullYear() + '年') + (d0.getUTCMonth() + 1) + '月' + d0.getUTCDate() + '日'; };   // 北京时间
     return list.slice(from).map((v, k) => `<div class="xtc-hv${biz && biz.has(v.item_id) ? ' biz' : inf && inf.has(v.item_id) ? ' biz inf' : may(v.item_id) ? ' may' : ''}" data-i="${from + k}"><div class="cv" style="background-image:url('${esc(v.cover)}@320w_200h_1c.webp')">${biz && biz.has(v.item_id) ? '<b class="bz">商单</b>' : inf && inf.has(v.item_id) ? '<b class="bz" title="近30天销量 ≥ 30天内投稿数推算出来的，作品案例里没有">商单·推算</b>' : may(v.item_id) ? `<b class="bz mb" title="近30天销量不够覆盖所有投稿：这 ${dd.maybeTxt.split('/')[1]} 条里大约有 ${dd.maybeTxt.split('/')[0]} 条是商单">可能 ${dd.maybeTxt}</b>` : ''}<span class="m">▶ ${SW(vn(v.play))}　弹 ${SW(vn(v.danmu))}</span><span class="d">${dur(v.duration)}</span></div><div class="tt" title="${esc(v.item_title)}">${esc(v.item_title)}</div><div class="dt">${when(v.create_time)}</div></div>`).join('');
   }
   async function hhPlayUrl(bv) {
@@ -2336,10 +2352,10 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     let g = '<defs><linearGradient id="hhg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5cb8ff"/><stop offset="1" stop-color="#0b84f3"/></linearGradient><linearGradient id="hhg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f9bff"/><stop offset="1" stop-color="#0060d6"/></linearGradient><linearGradient id="hhr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8fab"/><stop offset="1" stop-color="#f5487f"/></linearGradient><linearGradient id="hhr2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff5d86"/><stop offset="1" stop-color="#e0245e"/></linearGradient></defs>';
     for (let i = 0; i <= 6; i++) { const v = nice * i / 6, y = yy(v); g += `<line x1="${L}" x2="${Wd - R}" y1="${y}" y2="${y}" stroke="${i ? '#f2f3f5' : '#c9cdd4'}"/><text x="${L - 8}" y="${y + 4}" text-anchor="end" fill="#86909c" font-size="11">${i ? SW(v).replace(/^(\d+)(万|亿)$/, '$1.0$2') : '0'}</text>`; }
     list.forEach((v, i) => {
-      const x = L + i * cw + cw / 2, bw = Math.min(26, cw * 0.36), y = yy(vals[i]), h = Math.max(T + ph - y, 1), d = new Date(vn(v.create_time) * 1000), z = n => String(n).padStart(2, '0');
+      const x = L + i * cw + cw / 2, bw = Math.min(26, cw * 0.36), y = yy(vals[i]), h = Math.max(T + ph - y, 1), d = new Date(vn(v.create_time) * 1000 + 288e5), z = n => String(n).padStart(2, '0');
       g += `<g class="xtc-bar hh${v._star ? ' st' : ''}" data-i="${i}"><rect x="${x - cw / 2}" y="${T}" width="${cw}" height="${ph}" fill="transparent"/><path d="M${x - bw / 2},${T + ph}V${y + Math.min(bw / 2, h)}a${bw / 2},${Math.min(bw / 2, h)} 0 0 1 ${bw},0V${T + ph}Z" fill="url(#${v._star ? 'hhr' : 'hhg'})"/>
         <text x="${x}" y="${y - 7}" text-anchor="middle" fill="#4e5969" font-size="11.5">${SW(vals[i])}</text>${(pr => pr ? `<text class="pr" x="${x}" y="16" text-anchor="middle" fill="#fe2c55" font-size="11" font-weight="700">¥${S(pr.p)}</text>` : '')(vidPrice(v))}
-        <text x="${x}" y="${Ht - B + 16}" text-anchor="middle" fill="#86909c" font-size="11">${z(d.getMonth() + 1)}-${z(d.getDate())}</text><text x="${x}" y="${Ht - B + 30}" text-anchor="middle" fill="#86909c" font-size="11">${d.getFullYear()}</text><text class="tg" data-i="${i}" x="${x}" y="${Ht - B + 47}" text-anchor="middle" fill="#3370ff" font-size="10.5" font-weight="600">${esc(tagShort(vtags[v.item_id]))}</text></g>`;
+        <text x="${x}" y="${Ht - B + 16}" text-anchor="middle" fill="#86909c" font-size="11">${z(d.getUTCMonth() + 1)}-${z(d.getUTCDate())}</text><text x="${x}" y="${Ht - B + 30}" text-anchor="middle" fill="#86909c" font-size="11">${d.getUTCFullYear()}</text><text class="tg" data-i="${i}" x="${x}" y="${Ht - B + 47}" text-anchor="middle" fill="#3370ff" font-size="10.5" font-weight="600">${esc(tagShort(vtags[v.item_id]))}</text></g>`;
     });
     if (list.some(v => vidPrice(v))) g += `<text x="${L - 8}" y="16" text-anchor="end" fill="#fe2c55" font-size="11">估算价</text>`;
     if (list.some(v => v._star)) g += `<rect x="${Wd - R + 6}" y="7" width="10" height="10" rx="2" fill="#f5487f"/><text x="${Wd - R + 20}" y="16" fill="#86909c" font-size="11">商业稿件</text>`;
