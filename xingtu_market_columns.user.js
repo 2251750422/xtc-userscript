@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.66
+// @version      3.67
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.66';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.67';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1813,7 +1813,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
             jb.got += ns.length; if (jb.fetched > before) await zz(1000 + Math.random() * 1000);   // 和本机完整扫描一样：每批隔 1~2 秒防风控
           }
           jb.got += 1; jb.finals.push([r[0], r[1], r[2], r[3], t]);
-          for (let x = 1; x <= last; x++) for (const a of pageCache.get(k + '#' + x) || []) jb.ids.add(String(a.id));
+          for (let x = 1; x <= last; x++) for (const a of pageCache.get(k + '#' + x) || []) { jb.ids.add(String(a.id)); jb.price.set(String(a.id), a.low ? +a.low[1] || 0 : 0); }
         }
         jb.cur = null; jb.done = true; jb.doneAt = Date.now(); hhCacheSync.now();   // 扫完立刻传一次，不等 10 分钟
       };
@@ -1824,7 +1824,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
           if (job) job.stop = true;
           reqTpl.set(m.fk, { url: j.url, headers: {}, body: m.body });
           srcPage = []; view = { fk: m.fk, pk: m.pk, page: 1, limit: m.limit }; hideZero = true; lastFk = m.fk; fillGen++;   // fillGen++：页面自己的补齐任务全部作废
-          job = { id: String(j.id), sk: scanKey(m.fk), at: Date.now(), fetched: 0, got: 0, plan: 0, done1: 0, split: 0, finals: [], ids: new Set(), err: '', done: false, cur: null };
+          job = { id: String(j.id), sk: scanKey(m.fk), at: Date.now(), fetched: 0, got: 0, plan: 0, done1: 0, split: 0, finals: [], ids: new Set(), price: new Map(), err: '', done: false, cur: null };
           const jb = job; run(jb).catch(e => { if (!jb.stop) { jb.err = '扫描中断：' + String(e.message || e).slice(0, 60); jb.dead = true; } });
           return { ok: true, same: job.sk === j.sk };
         },
@@ -1832,7 +1832,8 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
           if (!job) return { idle: true, ver: XTC_VER };
           const now = Date.now();
           if ((!job.done || now - job.doneAt < 35 * 60e3) && now - (job.pushAt || job.at) > 10 * 60e3) { job.pushAt = now; hhCacheSync.now(); }   // 无窗口页面算「后台」，插件自己的定时同步不跑：扫描中每 10 分钟主动传一次
-          if (now - enqAt > 30e3) { enqAt = now; const rows = []; for (const id of job.ids) { const o = hhOrdOf(id); if (o < 0) rows.push({ id, orders: o }); } if (rows.length) hhEnqueue(rows, 'robot|' + job.sk, []); }   // 扫完的段里商单数还不知道的，排进补查
+          if (now - enqAt > 30e3) { enqAt = now; const rows = []; for (const id of job.ids) { const o = hhOrdOf(id); if (o < 0) rows.push({ id, orders: o }); } if (rows.length) hhEnqueue(rows, 'robot|' + job.sk, []);
+            if (hhQueue.length > 1) { const pr = id => job.price.get(id) || 0, pri = hhQueue.filter(id => hhPri.has(id)), rest = hhQueue.filter(id => !hhPri.has(id)).sort((a, b) => pr(b) - pr(a)); hhQueue.length = 0; hhQueue.push(...pri, ...rest); } }   // v3.66：报价高的先补查（用户定的），排行榜前面先变准   // 扫完的段里商单数还不知道的，排进补查
           let good = 0; for (const id of job.ids) { const o = hhOrdOf(id); if (o !== 0) good++; }
           return { id: job.id, sk: job.sk, ver: XTC_VER, scanned: job.got, scanMax: job.plan, ranges: job.done1, split: job.split, cur: job.cur, ups: job.ids.size, good, done: job.done, dead: !!job.dead,
             finals: job.finals, err: job.err || '', hhLeft: hhQueue.length, hhStop: hhStop || '', sync: String(PW.__xtcSyncTxt || '') };
@@ -1943,7 +1944,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   document.addEventListener('click', e => { if (e.target && e.target.closest && e.target.closest('.xtc-upd')) { e.preventDefault(); e.stopPropagation(); localStorage.removeItem('xtcols_latest'); location.href = UPD_URL; } }, true);
   // v3.45：补查有总量上限（以前完整扫描后约 1 万人会连续请求 3 小时，被提示「频繁」也只停 60 秒）。
   // 本设备每小时最多 HH_HOUR_MAX 个、24 小时最多 HH_DAY_MAX 个（眼前正在看的前 20 个不受限）；被限流后暂停 1→5→15→30 分钟逐级拉长，连续查成功 50 个才恢复
-  const HH_HOUR_MAX = 1200, HH_DAY_MAX = 10000, HH_Q_KEY = 'xtcols_hhq_v1', HH_BACK = [1, 5, 15, 30];
+  const HH_HOUR_MAX = 1200, HH_DAY_MAX = 20000,   /* v3.66：用户定的每天 2 万 */ HH_Q_KEY = 'xtcols_hhq_v1', HH_BACK = [1, 5, 15, 30];
   let hhBackN = 0, hhOkRun = 0;
   const hhHourKey = t => new Date(t + 8 * 3600e3).toISOString().slice(0, 13);
   const hhQ = () => { let o = {}; try { o = JSON.parse(localStorage.getItem(HH_Q_KEY) || '{}') || {}; } catch (e) {} const cut = hhHourKey(Date.now() - 24 * 3600e3); for (const k in o) if (k <= cut) delete o[k]; return o; };
