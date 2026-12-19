@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.69
+// @version      3.70
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.69';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.70';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1487,7 +1487,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
       cChecked = true; if (r.changed) etag = ''; cgid = r.id;
       try { localStorage.setItem(CKEY, cgid); } catch (e) {} return cgid;
     })().finally(() => { cgidP = null; })));
-    const hm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    const hm = t => { const d = new Date(+t + 288e5);   /* v3.70：一律按北京时间显示（有的手机浏览器时区不对，显示慢一小时） */ return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
     const setSt = t => { PW.__xtcSyncTxt = t; };
     const gh = async (path, opt = {}) => {
       const r = await ghFetch(path, opt);
@@ -1968,7 +1968,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     const o = hhQ(), now = Date.now(), h = o[hhHourKey(now)] || 0, d = Object.values(o).reduce((a, b) => a + b, 0);
     const nextHour = 3600e3 - ((now + 8 * 3600e3) % 3600e3) + 5000;
     if (d >= HH_DAY_MAX) return [`近 24 小时已补查 ${d} 个，达到每天 ${HH_DAY_MAX} 个的上限（防风控），1 小时后再看`, 3600e3];
-    if (h >= HH_HOUR_MAX) return [`本小时已补查 ${h} 个，达到每小时 ${HH_HOUR_MAX} 个的上限（防风控），${new Date(now + nextHour).getHours()}:00 后继续`, nextHour];
+    if (h >= HH_HOUR_MAX) return [`本小时已补查 ${h} 个，达到每小时 ${HH_HOUR_MAX} 个的上限（防风控），${new Date(now + nextHour + 288e5).getUTCHours()}:00 后继续`, nextHour];
     return null;
   };
   async function hhPump() {
@@ -2052,7 +2052,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   PW.addEventListener('pagehide', () => { if (sinceSaveT) { clearTimeout(sinceSaveT); sinceSaveT = 0; try { localStorage.setItem(SINCE_KEY, JSON.stringify(sinceCache)); } catch (e) {} } });
   const sinceMonths = t => { const d0 = new Date(t * 1000), d1 = new Date(); let m = (d1.getFullYear() - d0.getFullYear()) * 12 + d1.getMonth() - d0.getMonth(); if (d1.getDate() < d0.getDate()) m--; return Math.max(0, m); };
   const sinceFmt = t => { const m = sinceMonths(t); if (m < 1) return '不足1个月'; const y = Math.floor(m / 12), mo = m % 12; return y ? `${y}年${String(mo).padStart(2, '0')}个月` : `${mo}个月`; };
-  const ymd = t => { const d = new Date(t * 1000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const ymd = t => { const d = new Date(t * 1000 + 288e5); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); };
   function sinceCell(id) {
     if (SITE !== 'hh') return '<span class="xtc-sub" title="抖音拿不到最早投稿时间">—</span>';
     const c = sinceCache[id];
@@ -2228,7 +2228,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     let l = VP.src === 'star' ? d.star : (() => { const m = new Map(); for (const v of d.personal.concat(d.star)) m.set(v.item_id, v); return [...m.values()]; })();
     return l.map(v => Object.assign({}, v, { _star: starIds.has(v.item_id) })).sort((a, b) => vn(b.create_time) - vn(a.create_time)).slice(0, 15).reverse();   // 最新15条，左旧右新
   }
-  const fmtT = t => { const d = new Date(vn(t) * 1000), z = n => String(n).padStart(2, '0'); return [`${String(d.getFullYear()).slice(2)}/${z(d.getMonth() + 1)}/${z(d.getDate())}`, `${z(d.getHours())}:${z(d.getMinutes())}`]; };
+  const fmtT = t => { const d = new Date(vn(t) * 1000 + 288e5), z = n => String(n).padStart(2, '0'); return [`${String(d.getUTCFullYear()).slice(2)}/${z(d.getUTCMonth() + 1)}/${z(d.getUTCDate())}`, `${z(d.getUTCHours())}:${z(d.getUTCMinutes())}`]; };
   const esc = t => String(t || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // 星图视频估算价：取达人最低报价（植入/定制里低的那个）
   function vidPrice(v) {
