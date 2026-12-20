@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.75
+// @version      3.76
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.75';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.76';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1435,7 +1435,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     };
   }
   // ---------- 花火（huahuo.bilibili.com）专用：数据格式转换、近30天商单逐个补查、视频与播放地址 ----------
-  const hhJson = async u => { const r = await fetch(u, { credentials: 'include' }); if (r.status === 429 || r.status === 412) throw new Error('查询太频繁（HTTP ' + r.status + '）'); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (!j || j.code !== 0) throw new Error((j && j.msg) || 'refused'); return j.result; };
+  const hhJson = async u => { const r = await fetch(u, { credentials: 'include', signal: AbortSignal.timeout(20000) });   /* v3.76：请求挂住 20 秒算失败（以前没超时，一次挂住整个补查永久卡死） */ if (r.status === 429 || r.status === 412) throw new Error('查询太频繁（HTTP ' + r.status + '）'); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (!j || j.code !== 0) throw new Error((j && j.msg) || 'refused'); return j.result; };
   let hhRobotProg = null;   // 电脑后台机器人：整批补查进度
   const HH_API = '/commercialorder/api/web_api/v1/advertiser/';
   const HH_ORD_KEY = 'xtcols_hhorders_v1';   // up 主 id → [近30天商单数, 查询时间]
