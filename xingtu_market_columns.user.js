@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.76
+// @version      3.77
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.76';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.77';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -1856,7 +1856,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
           const r = q.shift(), k = hhSubKey(jb.sk, r);
           if (!k) { jb.err = '拆分区间失败'; continue; }
           jb.cur = r; await getPage(k, 1);
-          const t = totals.get(k) || 0, last = Math.max(1, Math.ceil(t / view.limit));
+          const t = totals.get(k) || 0, last = Math.max(1, Math.ceil(t / jb.limit));
           if (t >= HH_CAP) {   // 到上限：先拆报价，报价拆不动（比如正好 500 元的就超过 1 万人）再拆粉丝数
             if (r[0] != null && r[1] < 0) { const m = Math.max(r[0] * 4, 1000); q.unshift([r[0], m, r[2], r[3]], [m, -1, r[2], r[3]]); jb.split++; continue; }
             if (r[0] != null && r[1] - r[0] >= 2) { const m = nice(r[0], r[1]); q.unshift([r[0], m, r[2], r[3]], [m, r[1], r[2], r[3]]); jb.split++; continue; }
@@ -1881,7 +1881,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
           if (job) job.stop = true;
           reqTpl.set(m.fk, { url: j.url, headers: {}, body: m.body });
           srcPage = []; view = { fk: m.fk, pk: m.pk, page: 1, limit: m.limit }; hideZero = true; lastFk = m.fk; fillGen++;   // fillGen++：页面自己的补齐任务全部作废
-          job = { id: String(j.id), sk: scanKey(m.fk), at: Date.now(), fetched: 0, got: 0, plan: 0, done1: 0, split: 0, finals: [], ids: new Set(), price: new Map(), err: '', done: false, cur: null };
+          job = { id: String(j.id), sk: scanKey(m.fk), limit: m.limit, req: { url: j.url, body: m.body }, at: Date.now(), fetched: 0, got: 0, plan: 0, done1: 0, split: 0, finals: [], ids: new Set(), price: new Map(), err: '', done: false, cur: null };
           const jb = job; run(jb).catch(e => { if (!jb.stop) { jb.err = '扫描中断：' + String(e.message || e).slice(0, 60); jb.dead = true; } });
           return { ok: true, same: job.sk === j.sk };
         },
@@ -1895,10 +1895,10 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
           return { id: job.id, sk: job.sk, ver: XTC_VER, scanned: job.got, scanMax: job.plan, ranges: job.done1, split: job.split, cur: job.cur, ups: job.ids.size, good, done: job.done, dead: !!job.dead,
             finals: job.finals, err: job.err || '', hhLeft: hhQueue.length, hhStop: hhStop || '', sync: String(PW.__xtcSyncTxt || '') };
         },
-        retry() { if (job && job.dead) { const j = { id: job.id, body: reqTpl.get(view.fk).body, url: reqTpl.get(view.fk).url }; this.start(j); } },
+        retry() { if (job && job.dead) this.start({ id: job.id, body: job.req.body, url: job.req.url }); },   // v3.77：不从页面的 view 取（扫描中会被重画清成 null）
       };
       return Object.assign({}, none, {
-        finAll: () => (job && job.done && job.finals.length ? { [job.sk]: { f: job.finals, done: true, ts: job.doneAt, l: view.limit } } : {}),
+        finAll: () => (job && job.done && job.finals.length ? { [job.sk]: { f: job.finals, done: true, ts: job.doneAt, l: job.limit } } : {}),
         mergeFin: R => { const o = R && typeof R === 'object' ? R[job && job.sk] : null; return { push: !!(job && job.done && job.finals.length && (!o || JSON.stringify(o.f) !== JSON.stringify(job.finals))) }; },
       });
     }
