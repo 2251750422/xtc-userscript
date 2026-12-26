@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.77
+// @version      3.78
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -559,7 +559,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.77';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.78';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -2073,7 +2073,15 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   }
   // B站个人主页：头像/横幅/签名/关注粉丝获赞 + 最新 10 条投稿（medialist 接口不用签名）
   const homeCache = {};
-  const homeVid = v => ({ aid: v.id, item_id: v.bv_id, video_id: v.bv_id, item_title: v.title, cover: String(v.cover || '').replace(/^http:/, 'https:'), play: (v.cnt_info || {}).play, danmu: (v.cnt_info || {}).danmaku, duration: v.duration, create_time: v.pubtime });
+  // v3.78：播放高、评论弹幕却极少 → 推测投流（花火和 B站都没有公开单条视频的投流标记，只能推测）。返回理由，不像就返回 ''
+  // 阈值来自 2026-12-26 抽的 57 个有商单 UP、893 条 5 万播放以上的视频，命中 39 条；点赞率这一条用来排除音乐、短片这类本来就少人评论的自然爆款
+  function paidGuess(v) {
+    if (!v || [v.play, v.comment, v.danmu, v.like].some(x => x == null || x === '')) return '';   // 有一项没取到就不判断，不能当 0
+    const p = vn(v.play), c = vn(v.comment), n = c + vn(v.danmu), l = vn(v.like);
+    if (p < 5e4 || !c || n / p >= 5e-4 || l / p >= 0.01) return '';   // 评论为 0 多半是关了评论区，也不判断
+    return `推测投流：${SW(p)}播放，评论＋弹幕只有 ${n} 条（每万次播放 ${(n / p * 1e4).toFixed(1)} 条），点赞率 ${(l / p * 100).toFixed(2)}%`;
+  }
+  const homeVid = v => ({ aid: v.id, item_id: v.bv_id, video_id: v.bv_id, item_title: v.title, cover: String(v.cover || '').replace(/^http:/, 'https:'), play: (v.cnt_info || {}).play, danmu: (v.cnt_info || {}).danmaku, comment: (v.cnt_info || {}).reply, like: (v.cnt_info || {}).thumb_up, duration: v.duration, create_time: v.pubtime });
   // v3.52：B站风控常回 HTTP 412（HTML 拦截页）或 code -412/-352/-799，以前只把 message（如「请求被拦截」）当错误信息，biliBlocked 认不出、不会暂停
   const homeJ = u => fetch(u, { credentials: 'include' }).then(r => { if (r.status === 412 || r.status === 429) throw new Error(r.status + ' 请求被拦截'); return r.json(); })
     .then(j => { if (!j || j.code !== 0) throw new Error(j ? `${j.code} ${j.message || ''}`.trim() : 'refused'); return j.data; });
@@ -2202,7 +2210,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     const may = id => !!(dd && dd.maybe && dd.maybe.has(id));
     const dur = n => { n = vn(n); const h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), x = String(n % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${String(m).padStart(2, '0')}:${x}`; };
     const when = t => { const diff = Date.now() - vn(t) * 1000; if (diff < 864e5) return Math.max(1, Math.floor(diff / 36e5)) + '小时前'; const d0 = new Date(vn(t) * 1000 + 288e5); return (d0.getUTCFullYear() === new Date(Date.now() + 288e5).getUTCFullYear() ? '' : d0.getUTCFullYear() + '年') + (d0.getUTCMonth() + 1) + '月' + d0.getUTCDate() + '日'; };   // 北京时间
-    return list.slice(from).map((v, k) => `<div class="xtc-hv${biz && biz.has(v.item_id) ? ' biz' : inf && inf.has(v.item_id) ? ' biz inf' : may(v.item_id) ? ' may' : ''}" data-i="${from + k}"><div class="cv" style="background-image:url('${esc(v.cover)}@320w_200h_1c.webp')">${biz && biz.has(v.item_id) ? '<b class="bz">商单</b>' : inf && inf.has(v.item_id) ? '<b class="bz" title="近30天销量 ≥ 30天内投稿数推算出来的，作品案例里没有">商单·推算</b>' : may(v.item_id) ? `<b class="bz mb" title="近30天销量不够覆盖所有投稿：这 ${dd.maybeTxt.split('/')[1]} 条里大约有 ${dd.maybeTxt.split('/')[0]} 条是商单">可能 ${dd.maybeTxt}</b>` : ''}<span class="m">▶ ${SW(vn(v.play))}　弹 ${SW(vn(v.danmu))}</span><span class="d">${dur(v.duration)}</span></div><div class="tt" title="${esc(v.item_title)}">${esc(v.item_title)}</div><div class="dt">${when(v.create_time)}</div></div>`).join('');
+    return list.slice(from).map((v, k) => `<div class="xtc-hv${biz && biz.has(v.item_id) ? ' biz' : inf && inf.has(v.item_id) ? ' biz inf' : may(v.item_id) ? ' may' : ''}" data-i="${from + k}"><div class="cv" style="background-image:url('${esc(v.cover)}@320w_200h_1c.webp')">${biz && biz.has(v.item_id) ? '<b class="bz">商单</b>' : inf && inf.has(v.item_id) ? '<b class="bz" title="近30天销量 ≥ 30天内投稿数推算出来的，作品案例里没有">商单·推算</b>' : may(v.item_id) ? `<b class="bz mb" title="近30天销量不够覆盖所有投稿：这 ${dd.maybeTxt.split('/')[1]} 条里大约有 ${dd.maybeTxt.split('/')[0]} 条是商单">可能 ${dd.maybeTxt}</b>` : ''}${(w => w ? `<b class="tl" title="${esc(w)}">投流?</b>` : '')(paidGuess(v))}<span class="m">▶ ${SW(vn(v.play))}　弹 ${SW(vn(v.danmu))}</span><span class="d">${dur(v.duration)}</span></div><div class="tt" title="${esc(v.item_title)}">${esc(v.item_title)}</div><div class="dt">${when(v.create_time)}</div></div>`).join('');
   }
   async function hhPlayUrl(bv) {
     const v = await fetch(`https://api.bilibili.com/x/web-interface/view?bvid=${bv}`, { credentials: 'include' }).then(r => r.json());
@@ -2354,7 +2362,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
     list.forEach((v, i) => {
       const x = L + i * cw + cw / 2, bw = Math.min(26, cw * 0.36), y = yy(vals[i]), h = Math.max(T + ph - y, 1), d = new Date(vn(v.create_time) * 1000 + 288e5), z = n => String(n).padStart(2, '0');
       g += `<g class="xtc-bar hh${v._star ? ' st' : ''}" data-i="${i}"><rect x="${x - cw / 2}" y="${T}" width="${cw}" height="${ph}" fill="transparent"/><path d="M${x - bw / 2},${T + ph}V${y + Math.min(bw / 2, h)}a${bw / 2},${Math.min(bw / 2, h)} 0 0 1 ${bw},0V${T + ph}Z" fill="url(#${v._star ? 'hhr' : 'hhg'})"/>
-        <text x="${x}" y="${y - 7}" text-anchor="middle" fill="#4e5969" font-size="11.5">${SW(vals[i])}</text>${(pr => pr ? `<text class="pr" x="${x}" y="16" text-anchor="middle" fill="#fe2c55" font-size="11" font-weight="700">¥${S(pr.p)}</text>` : '')(vidPrice(v))}
+        <text x="${x}" y="${y - 7}" text-anchor="middle" fill="#4e5969" font-size="11.5">${SW(vals[i])}</text>${paidGuess(v) ? `<text class="tl" x="${x}" y="${y - 20}" text-anchor="middle" fill="#d46b08" font-size="11" font-weight="700">投流?</text>` : ''}${(pr => pr ? `<text class="pr" x="${x}" y="16" text-anchor="middle" fill="#fe2c55" font-size="11" font-weight="700">¥${S(pr.p)}</text>` : '')(vidPrice(v))}
         <text x="${x}" y="${Ht - B + 16}" text-anchor="middle" fill="#86909c" font-size="11">${z(d.getUTCMonth() + 1)}-${z(d.getUTCDate())}</text><text x="${x}" y="${Ht - B + 30}" text-anchor="middle" fill="#86909c" font-size="11">${d.getUTCFullYear()}</text><text class="tg" data-i="${i}" x="${x}" y="${Ht - B + 47}" text-anchor="middle" fill="#3370ff" font-size="10.5" font-weight="600">${esc(tagShort(vtags[v.item_id]))}</text></g>`;
     });
     if (list.some(v => vidPrice(v))) g += `<text x="${L - 8}" y="16" text-anchor="end" fill="#fe2c55" font-size="11">估算价</text>`;
@@ -2464,7 +2472,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
         tip.dataset.i = b.dataset.i;
         const sug = suggestTag(v.item_title || v.title);
         const ttl = (v.item_title || v.title || '').slice(0, 80);
-        const hhHead = SITE === 'hh' ? `<div class="hc">${v.cover ? `<div class="cv" style="background-image:url('${esc(v.cover)}')"></div>` : ''}<div class="ci"><div class="ct" title="${esc(v.item_title || '')}">${esc(v.item_title || '（无标题）')}</div><div class="cp">播放量：<b>${SW(vn(v.play))}</b></div><div class="cf">${hhTagHtml(hhTagCache[v.item_id])}</div></div></div>` : '';
+        const hhHead = SITE === 'hh' ? `<div class="hc">${v.cover ? `<div class="cv" style="background-image:url('${esc(v.cover)}')"></div>` : ''}<div class="ci"><div class="ct" title="${esc(v.item_title || '')}">${esc(v.item_title || '（无标题）')}</div><div class="cp">播放量：<b>${SW(vn(v.play))}</b></div>${(w => w ? `<div class="cp tl">${esc(w)}</div>` : '')(paidGuess(v))}<div class="cf">${hhTagHtml(hhTagCache[v.item_id])}</div></div></div>` : '';
         tip.innerHTML = hhHead + (SITE === 'hh' ? '<div class="t" style="display:none">' : '<div class="t">') + `${ttl ? String(ttl).split(/(#[^#\s@，,。！!？?]+)/).map((x, i) => i % 2 ? `<span class="ht" data-w="${esc(x.slice(1))}">${esc(x)}</span>` : esc(x)).join('') : '（这条视频没有文字标题）'}</div>
           <div class="tgrow"><input placeholder="${esc(sug || '输入标签')}" maxlength="30" value="${esc(vtags[v.item_id] || '')}"><button>保存</button></div>
           <div class="xtc-sub ok">${sug ? '不填直接保存＝用灰色识别词 · ' : ''}回车保存 · 清空已有标签再保存＝删除</div>`;
@@ -3054,6 +3062,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   #xtc-pop .xtc-hv .dt{font-size:11px;color:#9499a0;margin-top:2px}
   #xtc-pop .xtc-hv.biz .cv{outline:3px solid #f5487f;outline-offset:-3px;box-shadow:0 0 0 1px #fff inset,0 3px 10px rgba(245,72,127,.35)}
   #xtc-pop .xtc-hv .bz{position:absolute;left:0;top:0;z-index:2;background:linear-gradient(135deg,#ff5d86,#f5487f);color:#fff;font-size:12px;font-weight:700;padding:2px 9px;border-radius:6px 0 8px 0;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+  #xtc-pop .xtc-hv .tl{position:absolute;right:0;top:0;z-index:2;background:#d46b08;color:#fff;font-size:12px;font-weight:700;padding:2px 7px;border-radius:0 6px 0 8px}#xtc-pop .xtc-ptip.hh .cp.tl{color:#d46b08;line-height:1.4}
   #xtc-pop .xtc-hv.biz .tt{color:#e0245e;font-weight:600}
   #xtc-pop .xtc-hv.inf .cv{outline-style:dashed}#xtc-pop .xtc-hv.may .cv{outline:2px dashed rgba(245,72,127,.75);outline-offset:-2px}#xtc-pop .xtc-hv .bz.mb{background:rgba(255,255,255,.92);color:#e0245e;border:1px dashed #f5487f;border-top:0;border-left:0;font-weight:600}#xtc-pop .xtc-hv.inf .bz{background:linear-gradient(135deg,#ff8fab,#f5487f);opacity:.92}
   #xtc-pop .xtc-bar{cursor:pointer}#xtc-pop .xtc-bar:hover rect:nth-child(2){fill:#fe2c55}
