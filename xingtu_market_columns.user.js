@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.89
+// @version      3.90
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -84,7 +84,8 @@
       return;
     }
 
-    const K = 'xtcols_wx_v1', KF = 'xtcols_wx_fav', KD = 'xtcols_wx_day', KM = 'xtcols_wx_off', KP = 'xtcols_wx_pause', KV = 'xtcols_wx_vids', KB = 'xtcols_wx_block', KL = 'xtcols_wx_big', KZ = 'xtcols_wx_hide0', KT = 'xtcols_wx_hideplat', KS = 'xtcols_wx_last', KQ = 'xtcols_wx_line', KE = 'xtcols_wx_stop', KW = 'xtcols_wx_front', ME = Math.random().toString(36).slice(2);
+    const K = 'xtcols_wx_v1', KF = 'xtcols_wx_fav', KD = 'xtcols_wx_day', KM = 'xtcols_wx_off', KP = 'xtcols_wx_pause', KV = 'xtcols_wx_vids', KB = 'xtcols_wx_block', KL = 'xtcols_wx_big', KZ = 'xtcols_wx_hide0', KT = 'xtcols_wx_hideplat', KS = 'xtcols_wx_last', KQ = 'xtcols_wx_line', KE = 'xtcols_wx_stop', KW = 'xtcols_wx_front', KG = 'xtcols_wx_gh', KI = 'xtcols_wx_gid', KY = 'xtcols_wx_stamp', KO = 'xtcols_wx_others', KR = 'xtcols_wx_grant', KH = 'xtcols_wx_gw', KC = 'xtcols_wx_synced', KX = 'xtcols_wx_vsig', KN = 'xtcols_wx_name', ME = Math.random().toString(36).slice(2);
+    { const h = location.hash.match(/[#?&]xtcgh=([^&#]+)/); if (h) { try { localStorage.setItem(KG, decodeURIComponent(h[1])); localStorage.removeItem(KI); } catch (e) {} history.replaceState(history.state, '', location.pathname + location.search); } }   // 「#xtcgh=令牌」链接：记住并从地址栏抹掉
     let data = wJ(K, {}), fav = wJ(KF, {}), vids = wJ(KV, {}), blk = wJ(KB, {}), big = wJ(KL, {}), hide0 = wJ(KZ, 0) === 1, hideP = wJ(KT, 0) === 1, list = [], mode = '', flt = 'all', queue = [], cur = null, frame = null, timer = 0, guard = 0, asking = false, free = null, lastSig = '', ord = [0, 0], ordN = '', again = null;   // ord：官方当前排序 [sortKey, sortDirection]，方向 1=从低到高 0=从高到低；ordN：排的是哪一列
     // 每条视频的明细存 IndexedDB（和星图一样放得下几千位），以前只留 250 位，超出的悬停要重读
     const vdb = new Promise(ok => { try { const q = indexedDB.open(KV, 1); q.onupgradeneeded = () => q.result.createObjectStore('v'); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); } catch (e) { ok(null); } });
@@ -96,7 +97,8 @@
       t.oncomplete = () => localStorage.removeItem(KV);
     });
     const today = () => new Date(Date.now() + 288e5).toISOString().slice(0, 10);   // 北京时间
-    const used = () => { const d = wJ(KD, {}); return d.d === today() ? d.n : 0; };
+    const own = () => { const d = wJ(KD, {}); return d.d === today() ? d.n : 0; }, othS = k => localStorage.getItem(KG) ? wJ(KO, []).reduce((a, q) => a + (q.d === today() ? Math.max(+q[k] || 0, +q.n || 0) : 0), 0) : 0;
+    const used = () => own() + othS('n'), othR = () => othS('r');   // 今日已读＝几台电脑合计
     const med = a => { const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return !b.length ? 0 : b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
     const d30 = q => { const m = q && String(q[0]).replace(/,/g, '').match(/([\d.]+)(万|亿)?/); return m ? m[1] * (m[2] === '亿' ? 1e8 : m[2] ? 1e4 : 1) : -1; };   // 只用来排序
     const calc = (v, total) => {
@@ -138,17 +140,18 @@
       if (cur || asking || back) return;
       if (!can()) { if (used() >= WX_REST) timer = tSet(next, 6e5); return; }   // 额度用完：过了零点自己接着读
       asking = true; if (!document.hidden && queue.length) wS(KW, [ME, Date.now()]);
-      navigator.locks.request('xtcols_wx_read', () => {   // 排队拿锁：开几个标签页，同一时间也只有一位在读
+      navigator.locks.request('xtcols_wx_read', async () => {   // 排队拿锁：开几个标签页，同一时间也只有一位在读
         asking = false; sync(); if (!can()) return wxDraw();
         const w = wJ(KW, []), front = w[0] && w[0] !== ME && Date.now() - w[1] < 9e4;
         if (document.hidden && front) { timer = tSet(next, 15000); return; }   // 用户正看着另一个标签页，那一页还没读完：让它先读
         if (!document.hidden && queue.length) wS(KW, [ME, Date.now()]); else if (w[0] === ME) localStorage.removeItem(KW);
+        if (!await grant()) { wxDraw(); if (!stopMsg()) timer = tSet(next, 6e4); return; } if (!can()) return wxDraw();
         start(queue.length ? queue.shift() : rest()[0]);
         return new Promise(r => { free = r; });
       }).catch(() => { asking = false; });
     };
     const start = r => {
-      cur = r; wS(KD, { d: today(), n: used() + 1 });
+      cur = r; wS(KD, { d: today(), n: own() + 1 });
       if (frame) frame.remove();
       frame = document.createElement('iframe'); frame.name = 'xtc-wx-worker'; frame.tabIndex = -1; frame.setAttribute('aria-hidden', 'true');
       frame.style.cssText = 'position:fixed;left:-3000px;top:0;width:1400px;height:900px;border:0;visibility:visible;pointer-events:none';
@@ -326,6 +329,100 @@
       }
       bkOk = true; setTimeout(bkPut, 20000); setInterval(bkPut, 18e4); setTimeout(bkData, 25000); setInterval(bkData, 6e5);
     })();
+    // ---- 多电脑同步（v3.90）：存在用户自己 GitHub 账号的私密 Gist。每台电脑只写自己那份文件，读时按时间合并，不会互相盖掉 ----
+    // KY 记每个收藏/标签/屏蔽最后一次改动的时间（含删除）；额度：先登记名额（r）再读，几台合计不超过 WX_DAY
+    const GT = () => localStorage.getItem(KG) || '', GDS = ['收入视角·微信小店同步（请勿删除）', '收入视角·微信小店视频明细（请勿删除）'], KIND = { f: [KF, () => fav, v => { fav = v; }], b: [KL, () => big, v => { big = v; }], k: [KB, () => blk, v => { blk = v; }] };
+    let syT = 0, sySt = '', syBusy = null, syTag = ['', ''], syPut = ['', ''], syVT = 0, syDirty = 0;
+    const gz = async s => { const b = new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()); let o = ''; for (let i = 0; i < b.length; i += 8192) o += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(o); };
+    const ungz = async s => new Response(new Blob([Uint8Array.from(atob(s), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    const ghq = async (p, o = {}) => {
+      const c = new AbortController(), k = setTimeout(() => c.abort(), 25000);
+      try { const r = await fetch('https://api.github.com' + p, Object.assign({ cache: 'no-store', signal: c.signal }, o, { headers: Object.assign({ Authorization: 'Bearer ' + GT(), Accept: 'application/vnd.github+json' }, o.headers || {}) }));
+        if (r.status === 304) return { same: 1 }; if (r.status === 401) throw new Error('令牌失效，请重新填'); if (r.status === 404) throw new Error('404'); if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? 'GitHub 次数用完，稍后自动重试' : 'GitHub 返回 ' + r.status);
+        return { d: await r.json(), tag: r.headers.get('etag') || '' };
+      } catch (e) { throw e.name === 'AbortError' || e instanceof TypeError ? new Error('连不上 GitHub') : e; } finally { clearTimeout(k); }
+    };
+    const gwOk = keep => { const a = wJ(KH, []).filter(t => Date.now() - t < 36e5); if (a.length >= 30 - keep) return false; a.push(Date.now()); wS(KH, a); return true; };   // 本机每小时最多写 30 次，留几次给额度登记
+    const gid = async i => {
+      const m = wJ(KI, {}); if (m[i]) return m[i];
+      return navigator.locks.request('xtcols_wx_gid', async () => {
+        const n = wJ(KI, {}); if (n[i]) return n[i];
+        const L = (await ghq('/gists?per_page=100')).d.filter(x => x.description === GDS[i]).sort((a, b) => a.created_at < b.created_at ? -1 : 1);
+        n[i] = L[0] ? L[0].id : (await ghq('/gists', { method: 'POST', body: JSON.stringify({ description: GDS[i], public: false, files: { '说明.txt': { content: '收入视角插件的多电脑同步数据，删掉后各电脑的本机数据不受影响。' } } }) })).d.id;
+        wS(KI, n); return n[i];
+      });
+    };
+    const stamp = () => {   // 对比上次记录，找出这台电脑新增/改动/删除了什么，记下时间
+      const y = wJ(KY, null), first = !y, m = y || { f: {}, b: {}, k: {} }; let ch = 0;
+      for (const k in KIND) { const o = KIND[k][1](), z = m[k], val = id => k === 'b' ? o[id] : 1;
+        for (const id in o) if (!z[id] || z[id][1] !== val(id)) { z[id] = [first ? 1 : Date.now(), val(id)]; ch = 1; }
+        for (const id in z) if (!(id in o) && z[id][1] !== 0) { z[id] = [Date.now(), 0]; ch = 1; }
+      }
+      if (ch || first) wS(KY, m); if (ch) syDirty = 1; return m;
+    };
+    const mergeIn = s => {   // 收下别的电脑的改动：同一项谁改得晚听谁的
+      const m = stamp(); let ch = 0;
+      for (const k in KIND) { const o = Object.assign({}, KIND[k][1]()), z = m[k], R = (s.m || {})[k] || {}, V = (s.v || {})[k] || {}; let c = 0;
+        for (const id in R) { const [t, v] = R[id], a = z[id] ? z[id][0] : 0; if (t <= a) continue; if (v !== 0 && !(id in V)) continue; z[id] = [t, v]; if (v === 0) delete o[id]; else o[id] = V[id]; c = 1; }
+        if (c) { KIND[k][2](o); wS(KIND[k][0], o); ch = 1; }
+      }
+      if (ch) wS(KY, m);
+      let g = 0; for (const [id, v] of Object.entries(s.d || {})) if (v && v.t <= Date.now() + 6e5 && (!data[id] || v.t > data[id].t) && !/^没读到/.test(v.no || '')) { data[id] = v; g = 1; if (fav[id]) fav[id].d = v; }
+      if (g) { save(); wS(KF, fav); } return ch || g;
+    };
+    const pull = async () => {
+      const r = await ghq('/gists/' + await gid(0), { headers: syTag[0] ? { 'If-None-Match': syTag[0] } : {} }); if (r.same) return 0;
+      const q = [], F = Object.entries(r.d.files || {}); let ch = 0;
+      const text = async f => f.truncated ? (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content;
+      for (const [n, f] of F) { const a = n.match(/^wx_(\w+)_(q|s)\.txt$/); if (!a || a[1] === dev) continue;
+        try { if (a[2] === 'q') q.push(Object.assign(JSON.parse(await text(f)), { dev: a[1] })); else if (mergeIn(JSON.parse(await ungz(await text(f))))) ch = 1; } catch (e) {} }
+      syTag[0] = r.tag; wS(KO, q); return ch;
+    };
+    const patch = (i, files) => gid(i).then(id => ghq('/gists/' + id, { method: 'PATCH', body: JSON.stringify({ files: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, { content: v }])) }) })).then(() => { syTag[i] = ''; });
+    const myQ = r => JSON.stringify({ d: today(), n: own(), r: Math.max(r, own()), ts: Date.now(), name: wJ(KN, '') || (/Edg\//.test(navigator.userAgent) ? 'Edge' : 'Chrome') + ' ' + dev.slice(0, 4) });
+    const push = async () => {
+      const m = stamp(), s = JSON.stringify({ m, v: { f: Object.fromEntries(Object.entries(fav).map(([k, v]) => [k, Object.assign({}, v, { d: undefined })])), b: big, k: blk }, d: Object.fromEntries(Object.entries(data).filter(x => !/^没读到/.test(x[1].no || ''))) });
+      const idle = !cur && !queue.length, h = wJ(KR, {}); if (idle && h.d === today() && h.r > own()) wS(KR, { d: today(), r: own() });   // 用不完的名额退回去
+      const r = wJ(KR, {}), qs = `${today()} ${own()} ${r.d === today() ? r.r : 0}`; if (s === syPut[0] && qs === syPut[1]) return; if (!gwOk(6)) return;
+      const files = { [`wx_${dev}_q.txt`]: myQ(r.d === today() ? r.r : 0) }; if (s !== syPut[0]) files[`wx_${dev}_s.txt`] = await gz(s);
+      await patch(0, files); syPut = [s, qs]; syDirty = 0;
+    };
+    const vSync = async () => {   // 柱状图用的逐条视频：另放一个 Gist，10 分钟一次
+      const r = await ghq('/gists/' + await gid(1), { headers: syTag[1] ? { 'If-None-Match': syTag[1] } : {} });
+      if (!r.same) { for (const [n, f] of Object.entries(r.d.files || {})) { const a = n.match(/^wx_(\w+)_v\.txt$/); if (!a || a[1] === dev) continue; try { const o = JSON.parse(await ungz(f.truncated ? await (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content)); for (const id in o) if (o[id] && Array.isArray(o[id].v) && (!vids[id] || o[id].t > vids[id].t)) { vids[id] = o[id]; vPut(id); } } catch (e) {} } syTag[1] = r.tag; }
+      const L = Object.entries(vids).sort((a, b) => b[1].t - a[1].t).slice(0, 600), sig = L.length + ' ' + (L[0] ? L[0][1].t : 0); if (L.length && sig !== localStorage.getItem(KX) && gwOk(12)) { await patch(1, { [`wx_${dev}_v.txt`]: await gz(JSON.stringify(Object.fromEntries(L))) }); try { localStorage.setItem(KX, sig); } catch (e) {} }
+    };
+    const syncNow = () => syBusy || (syBusy = navigator.locks.request('xtcols_wx_sync', async () => {
+      if (!GT()) { sySt = ''; return; }
+      try { const c = await pull(); await push(); sySt = 'ok'; syT = Date.now(); wS(KC, syT); if (Date.now() - syVT > 6e5) { syVT = Date.now(); await vdb; await vSync(); } if (c) lastSig = ''; }
+      catch (e) { if (e.message === '404') { localStorage.removeItem(KI); syTag = ['', '']; syPut = ['', '']; sySt = '同步数据被删了，正在重建'; } else sySt = e.message; }
+    }).catch(() => {}).then(() => { syBusy = null; lastSig = ''; wxDraw(); }));
+    const others = () => wJ(KO, []).filter(q => q.dev !== dev && Date.now() - q.ts < 6048e5);
+    const grant = async () => {   // 读下一位之前：名额不够就先登记 10 个，再看别的电脑登记了多少
+      if (!GT()) return true; const h = wJ(KR, {}); if (h.d === today() && own() < h.r) return true;
+      if (others().length && own() + othR() >= WX_DAY) return false;   // 别的电脑已登记满，不用再写
+      if (!gwOk(0)) { sySt = '本机这小时同步次数用完'; return false; }
+      try {
+        const want = Math.min(own() + 10, WX_DAY); await patch(0, { [`wx_${dev}_q.txt`]: myQ(want) }); await pull();
+        const r = Math.min(want, WX_DAY - othR()); wS(KR, { d: today(), r: Math.max(r, own()) }); sySt = 'ok'; syT = Date.now(); return own() < r;
+      } catch (e) { sySt = e.message; if (others().length) return false; wS(KR, { d: today(), r: own() + 10 }); return true; }   // 连不上：只有这一台就照常读；还有别的电脑在用就先不读，免得叠加超量
+    };
+    const syLink = () => `https://store.weixin.qq.com/shop/findersquare/find#xtcgh=${encodeURIComponent(GT())}`;
+    const syLabel = () => !GT() ? '多电脑同步' : sySt && sySt !== 'ok' ? '同步出错' : `已同步 · ${others().length + 1} 台`;
+    const syPanel = b => {
+      const q = b.getBoundingClientRect(), t = wJ(KC, 0), row = (n, x, y) => `<div class="row"><span>${wE(n)}</span><span style="color:rgba(0,0,0,.55)">今日读 ${x} 位 · ${y}</span></div>`;
+      const m = menuOn(q.left, q.bottom + 4, GT() ? `<div class="hd">多电脑同步${sySt && sySt !== 'ok' ? ' · ' + wE(sySt) : t ? ' · ' + ago(t) + '同步过' : ''}</div>${row(JSON.parse(myQ(0)).name + '（这台）', own(), '在用')}${others().map(o => row(o.name || o.dev, o.d === today() ? o.n : 0, ago(o.ts))).join('')}<div class="hd" style="border-top:1px solid rgba(0,0,0,.1);border-bottom:0;margin:4px 0 0;white-space:normal">合计每天最多读 ${WX_DAY} 位。收藏、标签、屏蔽、已读数据各电脑互通</div><div class="it" data-y="copy">复制给其他电脑用的链接</div><div class="it" data-y="now">立即同步</div><div class="it danger" data-y="off">这台停止同步</div>`
+        : `<div class="hd" style="white-space:normal">在已同步的电脑上点「复制给其他电脑用的链接」，到这台打开一次就行。也可以把同步令牌粘贴在这里：</div><div class="row"><input type="password" autocomplete="off" placeholder="同步令牌" style="width:180px;border:1px solid rgba(0,0,0,.15);border-radius:4px;padding:4px 8px"><a data-y="set">连接</a></div>`);
+      m.onclick = async e => {
+        const k = e.target.dataset.y; if (!k) return; wcss();
+        if (k === 'copy') { try { await navigator.clipboard.writeText(syLink()); tip('已复制。链接里有同步令牌，只发给自己'); } catch (x) { tip('复制失败，请再点一次'); } menuOff(); }
+        else if (k === 'now') { menuOff(); tip('正在同步…'); await syncNow(); tip(sySt === 'ok' ? '已同步' : '没同步成：' + sySt); }
+        else if (k === 'off') { menuOff(); [KG, KI, KO, KR, KC, KX].forEach(x => localStorage.removeItem(x)); sySt = ''; syTag = ['', '']; syPut = ['', '']; lastSig = ''; wxDraw(); tip('这台已停止同步，本机数据还在'); }
+        else if (k === 'set') { const v = m.querySelector('input').value.trim(); if (!/^[\w-]{20,}$/.test(v)) return tip('令牌格式不对'); localStorage.setItem(KG, v); menuOff(); tip('正在连接…'); await syncNow(); tip(sySt === 'ok' ? '已连接并同步' : '没连上：' + sySt); next(); }
+      };
+    };
+    let syLast = 0; const syTick = () => { if (!GT() || back) return; stamp(); const gap = syDirty ? 15e3 : document.hidden ? 3e5 : 6e4; if (Date.now() - syLast < gap) return; syLast = Date.now(); syncNow().then(() => { if (!cur) next(); }); };
+    setInterval(syTick, 5000);
     const who = id => list.find(x => x.id === id) || fav[id] || { id, n: (blk[id] || {}).n || id };
     const tip = t => { const e = document.createElement('div'); e.id = 'xtc-toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3000); };
     const WCSS = `#xtc-toast{position:fixed;right:20px;bottom:20px;background:rgba(0,0,0,.8);color:#fff;padding:8px 14px;border-radius:8px;z-index:100001;font-size:14px}
@@ -439,6 +536,7 @@
       else if (b && b.dataset.a === 'pause') { if (wJ(KE, '')) { localStorage.removeItem(KE); failRun = 0; wS(KP, 0); } else wS(KP, paused() ? 0 : 1); next(); }
       else if (b && b.dataset.a === 'swap') swap();
       else if (b && b.dataset.a === 'csv') return csvOut();
+      else if (b && b.dataset.a === 'sync') return syPanel(b);
       else if (b && b.dataset.a === 'blk') return blkPanel(b);
       else if (t.dataset && t.dataset.c === 'zero') { hide0 = t.checked; wS(KZ, hide0 ? 1 : 0); }
       else if (t.dataset && t.dataset.c === 'plat') { hideP = t.checked; wS(KT, hideP ? 1 : 0); }
@@ -464,7 +562,7 @@
         : !more ? '本页已读完' : paused() ? `已暂停，翻过的页还有 ${more} 位在排队` : used() >= WX_REST ? `本页已读完，翻过的页还有 ${more} 位明天接着读` : `本页已读完，正在补读翻过的页，还剩 ${more} 位`;
       extGet();
       const h = off ? `<div class="bar"><button class="pri" data-a="off">切到商家视角</button></div>`
-        : `<div class="bar"><button data-a="off">切回微信原列表</button><label><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天视频 0 成交</label><label title="近30天视频成交里，携程、美团、同程、飞猪、去哪儿、途牛的店合计占八成以上的达人；还没读到明细的不会被隐藏"><input type="checkbox" data-c="plat" ${hideP ? 'checked' : ''}> 隐藏主要带平台店的达人</label><button data-a="csv">导出 CSV</button>${keep ? `<button data-a="swap" title="微信每次刷新都会随机推荐另一批人。现在保留的是你刷新前那批，点这里换成新的">保留了刷新前的名单（${ago(at)}）· 换一批</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}<span class="st" title="切到别的标签页也会继续读；翻过的页自动排队，正在看的这页优先。每天读到 ${WX_REST} 位后先不补旧页，剩下的留给你新打开的页">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${wE(st)} · 今日已读 ${used()}/${WX_DAY}</span>${left || more || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}</div>`
+        : `<div class="bar"><button data-a="off">切回微信原列表</button><label><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天视频 0 成交</label><label title="近30天视频成交里，携程、美团、同程、飞猪、去哪儿、途牛的店合计占八成以上的达人；还没读到明细的不会被隐藏"><input type="checkbox" data-c="plat" ${hideP ? 'checked' : ''}> 隐藏主要带平台店的达人</label><button data-a="csv">导出 CSV</button><button data-a="sync" title="${wE(sySt && sySt !== 'ok' ? sySt : '收藏、标签、屏蔽、已读数据在几台电脑之间互通，每天的读取额度合并计算')}">${syLabel()}</button>${keep ? `<button data-a="swap" title="微信每次刷新都会随机推荐另一批人。现在保留的是你刷新前那批，点这里换成新的">保留了刷新前的名单（${ago(at)}）· 换一批</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}<span class="st" title="切到别的标签页也会继续读；翻过的页自动排队，正在看的这页优先。每天读到 ${WX_REST} 位后先不补旧页，剩下的留给你新打开的页">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${wE(st)} · 今日已读 ${used()}/${WX_DAY}</span>${left || more || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}</div>`
         + `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}<span style="color:rgba(0,0,0,.3);font-size:12px">只筛当前这一页</span></div>`
         + `<div class="scr"><table><tr><th>带货者${ordOf(1) ? '<div class="t2">' + thB(1, '粉丝数') + '</div>' : ''}</th><th>${thB(9, '近30天视频成交')}${thX('s')}</th><th>近30天销量${thX('qty')}</th><th>${thB(7, '带货视频')}${thX('n')}</th><th>单条中位成交</th><th>过万视频</th><th>前3条占比</th><th>商品价位</th><th>给谁带货（成交占比）</th><th>操作</th></tr>${view().map(line).join('') || '<tr><td colspan="10" class="w">没有符合的带货者</td></tr>'}</table></div>`;
       if (h !== lastSig && !el.querySelector('.big.edit')) { lastSig = h; el.innerHTML = h; dim(); }   // 正在改标签时不重画
@@ -1016,7 +1114,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.89';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.90';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
