@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.80
+// @version      3.81
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -52,7 +52,7 @@
         if (!/DetailLiveFeedList/.test(u) || q.liveOrFeed !== 2) return;
         if (j.code !== 0) { bad = j.msg || '异常 ' + j.code; seen++; return; }
         total = +(j.totalNum != null ? j.totalNum : j.total) || 0;
-        for (const y of j.list || []) vids[y.objectId] = [Math.round(+y.finderxshortvideoPayGmv || 0) / 100, (+y.spuPrice || 0) / 100, y.spuShopNickname || '', y.spuName || ''];
+        for (const y of j.list || []) vids[y.objectId] = [Math.round(+y.finderxshortvideoPayGmv || 0) / 100, (+y.spuPrice || 0) / 100, y.spuShopNickname || '', y.spuName || '', String(y.feedObjectDescription || '').slice(0, 90), +y.feedObjectStartTime || 0, y.feedShortUrl || '', +y.finderxshortvideoLikeCnt || 0, +y.finderxshortvideoCommentCnt || 0, +y.finderxshortvideoShareCnt || 0];   // 前 4 项给 calc 用，后面给悬停柱状图用
         seen++;
       });
       const id = new URLSearchParams(location.search).get('talentAppid');
@@ -76,8 +76,8 @@
       return;
     }
 
-    const K = 'xtcols_wx_v1', KF = 'xtcols_wx_fav', KD = 'xtcols_wx_day', KM = 'xtcols_wx_off', KP = 'xtcols_wx_pause';
-    let data = wJ(K, {}), fav = wJ(KF, {}), list = [], mode = '', flt = 'all', sort = null, queue = [], cur = null, stop = '', frame = null, timer = null, lastSig = '', ord = [0, 0], ordN = '', again = null;   // ord：官方当前排序 [sortKey, sortDirection]，方向 1=从低到高 0=从高到低；ordN：排的是哪一列
+    const K = 'xtcols_wx_v1', KF = 'xtcols_wx_fav', KD = 'xtcols_wx_day', KM = 'xtcols_wx_off', KP = 'xtcols_wx_pause', KV = 'xtcols_wx_vids', KB = 'xtcols_wx_block', KL = 'xtcols_wx_big', KZ = 'xtcols_wx_hide0', WX_VKEEP = 250;
+    let data = wJ(K, {}), fav = wJ(KF, {}), vids = wJ(KV, {}), blk = wJ(KB, {}), big = wJ(KL, {}), hide0 = wJ(KZ, 0) === 1, list = [], mode = '', flt = 'all', sort = null, queue = [], cur = null, stop = '', frame = null, timer = null, lastSig = '', ord = [0, 0], ordN = '', again = null;   // ord：官方当前排序 [sortKey, sortDirection]，方向 1=从低到高 0=从高到低；ordN：排的是哪一列
     const today = () => new Date(Date.now() + 288e5).toISOString().slice(0, 10);   // 北京时间
     const used = () => { const d = wJ(KD, {}); return d.d === today() ? d.n : 0; };
     const med = a => { const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return !b.length ? 0 : b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
@@ -95,13 +95,15 @@
       const f = x.finderInfo || {}, p = x.promotionInfo || {}, a = (x.accountList || []).find(y => y.finderUsername);
       return { id: x.talentAppid, u: a ? a.finderUsername : '', n: f.nickname || '', img: String(f.headImg || '').replace(/^http:/, 'https:'), cat: (f.topCatList || []).slice(0, 2).map(c => c.topCatName), fans: f.fansNumber || '', cert: +f.officialCertification || 0, tel: +f.hasContact || 0, hi: +f.highResponse || 0, sc: +p.windowsScore || 0, gmv: p.videoGmv || '', cnt: p.videoCnt || '', gpm: p.videoGpm || '' };
     };
+    // 明细是空的、官方却写着有成交或有视频：是接口没给明细，不是真的 0，不能显示 ¥0
+    const hollow = r => { const d = data[r.id]; if (d && !d.no && !d.n && (!/^[￥¥]?0?$/.test(String(r.gmv || '').trim()) || +r.cnt > 0)) { data[r.id] = { t: d.t, no: '官方没给出视频明细' }; delete vids[r.id]; } };
     const fresh = id => data[id] && Date.now() - data[id].t < WX_TTL;
     const paused = () => wJ(KP, 0) === 1;
 
     const next = () => {
       clearTimeout(timer);
       if (cur || stop || paused() || localStorage.getItem(KM) === '1' || document.hidden) return;
-      while (queue.length && fresh(queue[0].id)) queue.shift();
+      while (queue.length && fresh(queue[0].id) && !queue[0].force) queue.shift();
       if (!queue.length) return wxDraw();
       if (used() >= WX_DAY) { stop = `今天已读满 ${WX_DAY} 位，明天继续`; return wxDraw(); }
       cur = queue.shift(); wS(KD, { d: today(), n: used() + 1 });
@@ -120,8 +122,11 @@
       if (m.bad && !/未绑定/.test(m.bad)) stop = '微信提示：' + m.bad + '，已停止读取';
       else if (m.bad) data[id] = { t: Date.now(), no: '没有视频号明细' };
       else if (m.err) { data[id] = { t: Date.now() - WX_TTL + 36e5, no: '没读到，1 小时后可重试' }; if (++failRun >= 3) stop = '连续 3 位没读到，已停止'; }
-      else { failRun = 0; data[id] = calc(m.vids, m.total); if (fav[id]) { fav[id].d = data[id]; wS(KF, fav); } }
-      save(); wxDraw(); if (!stop) timer = setTimeout(next, WX_GAP);
+      else { failRun = 0; data[id] = calc(m.vids, m.total);
+        vids[id] = { t: Date.now(), v: [...m.vids].sort((a, b) => b[5] - a[5]).slice(0, 15).reverse() };   // 最新 15 条，旧→新
+        const ve = Object.entries(vids); if (ve.length > WX_VKEEP) vids = Object.fromEntries(ve.sort((a, b) => b[1].t - a[1].t).slice(0, WX_VKEEP));
+        if (!wS(KV, vids)) { vids = Object.fromEntries(Object.entries(vids).sort((a, b) => b[1].t - a[1].t).slice(0, 60)); wS(KV, vids); } if (fav[id]) { fav[id].d = data[id]; wS(KF, fav); } }
+      hollow(who(id)); wS(KV, vids); save(); wxDraw(); if (pop.id === id) popFill(); if (!stop) timer = setTimeout(next, WX_GAP);
     };
     PW.addEventListener('message', e => { if (e.origin === location.origin && e.data && e.data.xtcWx && frame && e.source === frame.contentWindow) finish(e.data); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && !cur) { clearTimeout(timer); timer = setTimeout(next, 1500); } });
@@ -133,8 +138,8 @@
       ord = [+f.sortKey || 0, +f.sortDirection || 0];
       if (!ord[0]) ordN = '';
       if (again) { const g = again; again = null; if (ord[0] && ord[1] === 1) { setTimeout(g, 250); return; } }
-      list = (j.list || []).map(row); sort = null; if (flt === 'fav') flt = 'all';
-      queue = mode === 'video' ? list.filter(r => r.u && !fresh(r.id)) : [];
+      list = (j.list || []).map(row); list.forEach(hollow); sort = null; if (flt === 'fav') flt = 'all';
+      queue = mode === 'video' ? list.filter(r => r.u && !fresh(r.id) && !blk[r.id]) : [];
       setTimeout(wxDraw, 60); clearTimeout(cur ? 0 : timer); if (!cur) timer = setTimeout(next, 1500);
     });
 
@@ -143,21 +148,23 @@
 #xtc-wx{font-size:14px;color:#1a1a1a;margin-bottom:8px}#xtc-wx *{box-sizing:border-box}
 #xtc-wx .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 12px}
 #xtc-wx button{font:inherit;font-size:13px;border:1px solid #ddd;background:#fff;color:#333;border-radius:6px;padding:4px 12px;cursor:pointer}
-#xtc-wx button.on{background:#e7f8f2;border-color:#07b48a;color:#078a6a}#xtc-wx .st{margin-left:auto;color:#888;font-size:13px}
-#xtc-wx .scr{overflow-x:auto}#xtc-wx table{width:100%;border-collapse:collapse}#xtc-wx th{background:#f6f6f6;text-align:left;font-weight:400;color:#666;padding:10px 8px;white-space:nowrap;font-size:13px}
-#xtc-wx th[data-k]{cursor:pointer}#xtc-wx th[data-k]:hover,#xtc-wx th.on{color:#078a6a}
+#xtc-wx button:hover,#xtc-wx button.on{border-color:#fe2c55;color:#fe2c55}#xtc-wx button.on{background:#fff1f3}#xtc-wx label{cursor:pointer;font-size:13px;color:#333;display:inline-flex;gap:4px;align-items:center}#xtc-wx .upd{color:#fe2c55}#xtc-wx .st{margin-left:auto;color:#888;font-size:13px}
+#xtc-wx .scr{overflow-x:auto}#xtc-wx table{width:100%;border-collapse:collapse}#xtc-wx th{background:#f5f6f7;text-align:left;font-weight:600;color:#1f2329;padding:10px 8px;white-space:nowrap;font-size:13px}
+#xtc-wx th[data-k]{cursor:pointer}#xtc-wx th[data-k]:hover,#xtc-wx th.on{color:#fe2c55}
 #xtc-wx td{padding:12px 8px;border-bottom:1px solid #eee;vertical-align:middle;white-space:nowrap}#xtc-wx td p{margin:3px 0 0;color:#888;font-size:12px}
 #xtc-wx .u{display:flex;gap:10px;align-items:center}#xtc-wx .u img{width:46px;height:46px;border-radius:50%;background:#eee}#xtc-wx .nm{display:inline-block;max-width:190px;overflow:hidden;text-overflow:ellipsis;font-weight:600;cursor:pointer;vertical-align:bottom}
 #xtc-wx .sr{cursor:pointer;color:#bbb;margin-left:6px;font-size:16px}#xtc-wx .sr.on{color:#f5a623}
 #xtc-wx i{font-style:normal;font-size:12px;padding:1px 6px;border-radius:4px;margin-right:5px;background:#f0f0f0;color:#666}#xtc-wx i.ok{background:#e2f7ec;color:#07834a}#xtc-wx i.bad{background:#fdeaea;color:#d1373c}
-#xtc-wx .m{font-size:16px;color:#e0541b}#xtc-wx .pb{width:70px;height:5px;background:#eee;border-radius:3px;margin-top:5px}#xtc-wx .pb u{display:block;height:5px;border-radius:3px}
+#xtc-wx .m{font-size:16px;color:#fe2c55}#xtc-wx tr[data-id]{transition:opacity .2s}#xtc-wx tr[data-id]:hover td{background:#fafbfc}#xtc-wx tr.fav td{background:#fff8d6}#xtc-wx tr.fav:hover td{background:#fff3bf}#xtc-wx table.dim tr[data-id]:not(.cur){opacity:.3}#xtc-wx .nm:hover{color:#fe2c55}
+#xtc-wx .big{margin-left:auto;flex-shrink:0;display:inline-flex;align-items:center;min-width:64px;min-height:30px;padding:3px 12px;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;border:1px dashed #d0d3d6;color:#c2c6cc;opacity:0;transition:opacity .15s}#xtc-wx tr:hover .big,#xtc-wx .big.has,#xtc-wx .big.edit{opacity:1}#xtc-wx .big.has{border:1.5px solid #ff4d6a;color:#ff2d55;background:#fff1f3}#xtc-wx .big.edit{border:1.5px solid #3370ff;background:#fff;padding:0 6px}#xtc-wx .big input{border:0;outline:none;width:100px;font-size:14px;font-weight:600;color:#1f2329;background:transparent}#xtc-wx .pb{width:70px;height:5px;background:#eee;border-radius:3px;margin-top:5px}#xtc-wx .pb u{display:block;height:5px;border-radius:3px}
 #xtc-wx .s{display:flex;justify-content:space-between;gap:8px;width:190px;font-size:13px;line-height:1.6}#xtc-wx .s span{overflow:hidden;text-overflow:ellipsis}#xtc-wx .s em{font-style:normal;color:#888}#xtc-wx .w{color:#aaa}#xtc-wx .lk{color:#576b95;cursor:pointer}`;
     const tags = (r, d) => [d && d.s && d.n >= 5 && d.top3 <= 40 && ['ok', '出单稳定'], d && d.s && d.top3 >= 70 && ['bad', '靠个别爆款'], d && d.s && d.ns === 1 && ['', '只带一家店'], r.tel && ['', '有联系方式'], r.cert && ['', '有认证']].filter(Boolean).map(([c, t]) => `<i class="${c}">${t}</i>`).join('');
+    const bigH = id => `<span class="big${big[id] ? ' has' : ''}" title="${big[id] ? '点击修改' : '点击添加标签'}">${big[id] ? wE(big[id]) : '＋ 标签'}</span>`;
     const line = r => {
       const d = data[r.id] || r.d, has = d && !d.no, wt = d && d.no ? d.no : !r.u ? '没有视频号' : cur && cur.id === r.id ? '正在读取…' : '待读取';
       const c = has ? d.top3 <= 40 ? '#07a35a' : d.top3 >= 70 ? '#e5484d' : '#d08700' : '';
       const part = has && d.n < d.tot ? `<p title="视频太多，只读了前 ${d.n} 条">已读 ${d.n}/${d.tot} 条</p>` : '';
-      return `<tr data-id="${wE(r.id)}"><td><div class="u"><img referrerpolicy="no-referrer" src="${wE(r.img)}"><div><span class="nm" title="${wE(r.n)}">${wE(r.n)}</span><span class="sr${fav[r.id] ? ' on' : ''}" title="收藏">${fav[r.id] ? '★' : '☆'}</span><p>粉 ${wE(r.fans)} · ${wE(r.cat.join(' '))}</p><p>${tags(r, d)}</p></div></div></td>`
+      return `<tr data-id="${wE(r.id)}"${fav[r.id] ? ' class="fav"' : ''}><td><div class="u"><img referrerpolicy="no-referrer" src="${wE(r.img)}"><div><span class="nm" title="${wE(r.n)}">${wE(r.n)}</span><span class="sr${fav[r.id] ? ' on' : ''}" title="收藏">${fav[r.id] ? '★' : '☆'}</span><p>粉 ${wE(r.fans)} · ${wE(r.cat.join(' '))}</p><p>${tags(r, d)}</p></div>${bigH(r.id)}</div></td>`
         + (has ? `<td><b class="m">¥${W1(d.s)}</b>${part}</td><td>${d.n}</td><td><b>¥${W1(d.med)}</b></td><td>${d.hit} 条<p>${d.n ? Math.round(d.hit / d.n * 100) : 0}%</p></td><td>${d.s ? `<b style="color:${c}">${Math.round(d.top3)}%</b><div class="pb"><u style="width:${Math.min(100, d.top3)}%;background:${c}"></u></div>` : '-'}</td><td>${d.pr ? '¥' + d.pr : '-'}</td><td>${d.s ? d.sh.map(x => `<div class="s"><span title="${wE(x[0])}">${wE(x[0])}</span><em>${x[1]}%</em></div>`).join('') + `<p>共 ${d.ns} 家</p>` : '-'}</td>`
           : `<td>${wE(r.gmv)}<p>官方区间</p></td><td>${wE(r.cnt)}</td><td colspan="5" class="w">${wt}</td>`)
         + `<td><span class="lk">详情</span></td></tr>`;
@@ -166,6 +173,8 @@
     const FL = [['all', '全部'], ['ok', '只看出单稳定'], ['multi', '隐藏只带一家店'], ['tel', '有联系方式'], ['fav', '★ 我的收藏']];
     const view = () => {
       let L = flt === 'fav' ? Object.values(fav) : list; const D = r => data[r.id] && !data[r.id].no ? data[r.id] : r.d && !r.d.no ? r.d : null;
+      L = L.filter(r => !blk[r.id]);
+      if (hide0) L = L.filter(r => { const d = D(r); return d ? d.s > 0 : !/^[￥¥]?0$/.test(r.gmv); });
       if (flt === 'ok') L = L.filter(r => { const d = D(r); return d && d.s && d.n >= 5 && d.top3 <= 40; });
       if (flt === 'multi') L = L.filter(r => { const d = D(r); return !d || d.ns !== 1; });
       if (flt === 'tel') L = L.filter(r => r.tel);
@@ -179,6 +188,128 @@
       if (r && s) { const i = list.indexOf(r), a = [...s.querySelectorAll('.table_out .weui-desktop-table__main tbody tr')].filter(x => x.querySelector('a[data-eleid]')); if (a[i] && txt(a[i]).includes(r.n)) return a[i].querySelector('a[data-eleid]').click(); }
       const f = r || fav[id]; if (f && f.u) PW.open(`/shop/findersquare/finder-detail?from=5&fromTab=video&finderUsername=${encodeURIComponent(f.u)}&talentAppid=${encodeURIComponent(f.id)}`);
     };
+    // ---- 和星图/花火一致的操作：提示、右键菜单、屏蔽、收藏、自定义标签、导出、悬停昵称柱状图 ----
+    const WX_UPD = 'https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js'; let newVer = '';
+    (async () => {   // 每 6 小时看一次有没有新版（和星图同一个更新源）
+      const cur = typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version; if (!cur) return;
+      let c = wJ('xtcols_latest', null);
+      try { if (!c || Date.now() - c.ts > 216e5) { const m = (await (await fetch(WX_UPD + '?t=' + Math.floor(Date.now() / 6e5), { cache: 'no-store' })).text()).match(/@version\s+([\d.]+)/); if (m) { c = { v: m[1], ts: Date.now() }; wS('xtcols_latest', c); } } } catch (e) {}
+      if (c && +c.v.split('.')[1] > +cur.split('.')[1]) newVer = c.v;
+    })();
+    // 本机备份：收藏、我的标签、屏蔽名单每 3 分钟存一份；浏览器数据被清掉（alive 标记没了）时自动补回
+    const BK = 'http://127.0.0.1:17892/backup/wx-', BKK = [KF, KL, KB], dev = localStorage.getItem('xtcols_wx_dev') || Math.random().toString(36).slice(2, 10); try { localStorage.setItem('xtcols_wx_dev', dev); } catch (e) {}
+    const bkGet = () => fetch(BK + 'ls').then(r => r.json()).catch(() => null), bkN = d => BKK.reduce((n, k) => n + Object.keys(JSON.parse((d || {})[k] || '{}')).length, 0); let bkLast = '', bkOk = false;
+    const bkPut = async () => {
+      const d = {}; BKK.forEach(k => { const v = localStorage.getItem(k); if (v) d[k] = v; }); const s = JSON.stringify(d); if (!bkOk || s === bkLast) return;
+      const put = n => fetch(BK + n, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ts: Date.now(), dev, data: d }) }).then(r => r.ok).catch(() => false);
+      if (!await put('ls-' + dev)) return; bkLast = s; const o = await bkGet();
+      if (!o || !o.data || o.dev === dev || bkN(d) >= bkN(o.data)) await put('ls');   // 共用那份只有自己写的、或数据不比它少才更新
+    };
+    (async () => {
+      if (localStorage.getItem('xtcols_wx_alive') === null) {
+        const o = await bkGet(); if (o && o.data) { BKK.forEach(k => { if (o.data[k] && localStorage.getItem(k) === null) try { localStorage.setItem(k, o.data[k]); } catch (e) {} }); fav = wJ(KF, {}); big = wJ(KL, {}); blk = wJ(KB, {}); }
+        try { localStorage.setItem('xtcols_wx_alive', '1'); } catch (e) {}
+      }
+      bkOk = true; setTimeout(bkPut, 20000); setInterval(bkPut, 18e4);
+    })();
+    const who = id => list.find(x => x.id === id) || fav[id] || { id, n: (blk[id] || {}).n || id };
+    const tip = t => { const e = document.createElement('div'); e.id = 'xtc-toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3000); };
+    const WCSS = `#xtc-toast{position:fixed;right:20px;bottom:20px;background:#1f2329;color:#fff;padding:8px 14px;border-radius:6px;z-index:100001;font-size:13px}
+#xtc-menu{position:fixed;z-index:100000;min-width:150px;background:#fff;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px 0;font-size:13px;line-height:1.5;color:#1f2329;transform-origin:0 0}#xtc-menu .hd{padding:6px 14px;color:#8f959e;font-size:12px;border-bottom:1px solid #f0f1f2;margin-bottom:2px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#xtc-menu .it{padding:7px 14px;cursor:pointer}#xtc-menu .it:hover{background:#f5f6f7}#xtc-menu .it.danger{color:#f54a45}#xtc-menu .lst{max-height:320px;overflow:auto}#xtc-menu .row{display:flex;justify-content:space-between;gap:16px;padding:6px 14px}#xtc-menu .row a{color:#3370ff;cursor:pointer}
+#xtc-pop{position:fixed;z-index:99998;width:880px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#fff;border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.18);padding:16px 18px 12px;font-size:13px;line-height:1.5;color:#1f2329}#xtc-pop .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+#xtc-pop .seg{display:inline-flex;border:1px solid #e5e6eb;border-radius:6px;overflow:hidden}#xtc-pop .seg span{padding:4px 14px;cursor:pointer;border-left:1px solid #e5e6eb}#xtc-pop .seg span:first-child{border-left:0}#xtc-pop .seg span.on{color:#fe2c55;background:#fff1f3;box-shadow:inset 0 0 0 1px #fe2c55;border-radius:6px}
+#xtc-pop .met{display:flex;gap:8px;margin-bottom:10px}#xtc-pop .met span{background:#f2f3f5;border-radius:4px;padding:3px 10px;cursor:pointer}#xtc-pop .met span.on{background:#ffe8ee;color:#fe2c55}#xtc-pop .sum{background:#f5f6f7;border-radius:4px;padding:7px 10px;color:#646a73;margin-bottom:6px}#xtc-pop .sum b{color:#1f2329}#xtc-pop .lab{color:#8f959e;font-size:11px;margin-left:4px}#xtc-pop .lab i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 12px;vertical-align:-1px}#xtc-pop .emp{padding:60px 0;text-align:center;color:#8f959e}
+#xtc-pop .xb{cursor:pointer}#xtc-pop .xb>*{transition:opacity .25s}#xtc-pop svg.sel .xb:not(.on)>*{opacity:.22}#xtc-pop .xb.on text{font-weight:700;fill:#fe2c55}
+#xtc-pop .tp{display:none;position:absolute;z-index:4;width:300px;box-sizing:border-box;background:rgba(31,35,41,.94);color:#fff;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.6;box-shadow:0 6px 18px rgba(0,0,0,.25);pointer-events:none}#xtc-pop .tp .t{color:#ffd6e0}#xtc-pop .tp .g{color:#c9cdd4}`;
+    const wcss = () => { if (!document.getElementById('xtc-wx-css2')) { const c = document.createElement('style'); c.id = 'xtc-wx-css2'; c.textContent = WCSS; document.head.appendChild(c); } };
+    const menuOff = () => { const m = document.getElementById('xtc-menu'); if (m) m.remove(); };
+    const menuOn = (x, y, h) => {
+      menuOff(); wcss(); const m = document.createElement('div'); m.id = 'xtc-menu'; m.innerHTML = h; document.body.appendChild(m);
+      m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + 'px';
+      m.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 140, easing: 'cubic-bezier(.2,.9,.3,1)' }); return m;
+    };
+    document.addEventListener('mousedown', e => { if (!e.target.closest || !e.target.closest('#xtc-menu')) menuOff(); }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { menuOff(); popOff(); } });
+    document.addEventListener('scroll', e => { if (!e.target.closest || !e.target.closest('#xtc-menu')) menuOff(); popOff(); }, true);
+    const favTog = id => { const r = who(id); if (fav[id]) delete fav[id]; else fav[id] = Object.assign({}, r, { d: data[id] }); wS(KF, fav); wcss(); tip(fav[id] ? `已收藏「${r.n}」` : `已取消收藏「${r.n}」`); };
+    const again1 = id => {   // 右键「刷新」/悬停没有逐条数据时：插到最前面重读这一位
+      const r = who(id); if (!r.u) return '这位没有视频号，读不到';
+      if (cur && cur.id === id) return ''; if (stop) return stop; if (paused()) return '读取已暂停，点「继续」后再试'; if (used() >= WX_DAY) return `今天已读满 ${WX_DAY} 位，明天再试`;
+      queue = queue.filter(x => x.id !== id); queue.unshift(Object.assign({}, r, { force: 1 })); if (!cur) { clearTimeout(timer); timer = setTimeout(next, 600); } return '';
+    };
+    const ctx = e => {
+      const tr = e.target.closest('tr[data-id]'); if (!tr) return; e.preventDefault(); popOff();
+      const id = tr.dataset.id, r = who(id), m = menuOn(e.clientX, e.clientY, `<div class="hd">${wE(r.n)}</div><div class="it danger" data-m="block">屏蔽该达人</div><div class="it" data-m="refresh">刷新</div><div class="it" data-m="fav">${fav[id] ? '取消收藏' : '收藏'}</div>`);
+      m.onclick = ev => {
+        const k = ev.target.dataset.m; if (!k) return; menuOff();
+        if (k === 'fav') { favTog(id); return wxDraw(); }
+        if (k === 'refresh') { const x = again1(id); tip(x ? x : `正在刷新「${r.n}」…`); return wxDraw(); }
+        blk[id] = { n: r.n, ts: Date.now() }; wS(KB, blk); queue = queue.filter(x => x.id !== id);
+        tr.style.transition = 'opacity .25s, transform .25s'; tr.style.opacity = '0'; tr.style.transform = 'translateX(30px)'; setTimeout(wxDraw, 260);
+        tip(`已屏蔽「${r.n}」，可点上方「已屏蔽」按钮恢复`);
+      };
+    };
+    const blkPanel = b => {
+      const q = b.getBoundingClientRect(), ids = Object.keys(blk).sort((x, y) => blk[y].ts - blk[x].ts);
+      const m = menuOn(q.left, q.bottom + 4, `<div class="hd">已屏蔽的达人（${ids.length}）</div><div class="lst">${ids.map(id => `<div class="row"><span>${wE(blk[id].n || id)}</span><a data-un="${wE(id)}">取消屏蔽</a></div>`).join('')}</div>`);
+      m.onclick = e => { const id = e.target.dataset.un; if (!id) return; delete blk[id]; wS(KB, blk); menuOff(); const r = list.find(x => x.id === id); if (r && r.u && !fresh(id) && mode === 'video') { queue.push(r); if (!cur) { clearTimeout(timer); timer = setTimeout(next, 1500); } } wxDraw(); const s = host(), n = s && s.querySelector('#xtc-wx [data-a=blk]'); if (n) blkPanel(n); };
+    };
+    const bigEdit = (t, id) => {
+      if (t.querySelector('input')) return; popOff();
+      t.classList.add('edit'); t.innerHTML = `<input maxlength="12" value="${wE(big[id] || '')}" placeholder="输入标签">`; const i = t.querySelector('input'); i.focus(); i.select(); let done = false;
+      const end = ok => { if (done) return; done = true; if (ok) { const v = i.value.trim(); if (v) big[id] = v; else delete big[id]; wS(KL, big); } t.classList.remove('edit'); lastSig = ''; wxDraw(); };
+      i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); end(true); } else if (e.key === 'Escape') end(false); };
+      i.onblur = () => end(true);
+    };
+    const csvOut = () => {
+      const D = r => data[r.id] && !data[r.id].no ? data[r.id] : r.d && !r.d.no ? r.d : null, L = view();
+      const rows = [['带货者', '小店AppID', '粉丝区间', '类目', '我的标签', '官方成交区间', '近30天视频成交', '带货视频数', '已读条数', '单条中位成交', '过万视频数', '前3条占比%', '商品价位中位', '店铺1', '店铺1占比%', '店铺2', '店铺2占比%', '店铺数', '有联系方式', '有认证']].concat(L.map(r => { const d = D(r), a = (d && d.sh[0]) || ['', ''], b = (d && d.sh[1]) || ['', '']; return [r.n, r.id, r.fans, r.cat.join(' '), big[r.id] || '', r.gmv, d ? d.s : '', d ? d.tot : r.cnt, d ? d.n : '', d ? d.med : '', d ? d.hit : '', d ? d.top3 : '', d ? d.pr : '', a[0], a[1], b[0], b[1], d ? d.ns : '', r.tel ? '是' : '', r.cert ? '是' : '']; }));
+      const cell = v => { let t = String(v == null ? '' : v); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(x => x.map(cell).join(',')).join('\n')], { type: 'text/csv' })); a.download = `微信小店带货者_${today()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      wcss(); tip(`已导出 ${L.length} 位`);
+    };
+    // 悬停昵称：最新 15 条带货视频柱状图（数据来自已经读到的明细，不另发请求）
+    const pop = { id: '', el: null, m: 0, only: 0, t1: 0, t2: 0 }, METS = [['成交', 0], ['点赞', 7], ['评论', 8], ['转发', 9]];
+    const dim = () => { const s = host(), b = s && s.querySelector('#xtc-wx table'); if (!b) return; b.classList.toggle('dim', !!pop.id); b.querySelectorAll('tr[data-id]').forEach(x => x.classList.toggle('cur', x.dataset.id === pop.id)); };
+    const popOff = () => { clearTimeout(pop.t1); clearTimeout(pop.t2); if (!pop.id) return; pop.id = ''; if (pop.el) pop.el.remove(); pop.el = null; dim(); };
+    const popSoon = () => { clearTimeout(pop.t1); clearTimeout(pop.t2); pop.t2 = setTimeout(popOff, 260); };
+    const over = e => { const n = e.target.closest('.nm'); if (!n) return; const id = n.closest('tr').dataset.id; clearTimeout(pop.t2); clearTimeout(pop.t1); if (pop.id !== id) pop.t1 = setTimeout(() => popOn(id), 250); };
+    const out = e => { if (e.target.closest('.nm')) popSoon(); };
+    const popOn = id => {
+      menuOff(); wcss(); if (pop.el) pop.el.remove(); pop.id = id; pop.only = 0;
+      const el = pop.el = document.createElement('div'); el.id = 'xtc-pop'; document.body.appendChild(el);
+      el.onmouseenter = () => clearTimeout(pop.t2); el.onmouseleave = popSoon;
+      el.oncontextmenu = e => { e.preventDefault(); pop.only ^= 1; popFill(); };   // 和星图一样：卡片上点右键切换
+      if (!vids[id] && !(data[id] && data[id].no && fresh(id))) { const x = again1(id); pop.msg = x || '正在读取这位的近30天视频，约半分钟…'; }
+      popFill(); dim(); el.animate([{ opacity: 0, transform: 'translateX(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'ease-out' });
+    };
+    const popFill = () => {
+      const el = pop.el; if (!el) return; const r = who(pop.id), V = vids[pop.id], all = V ? V.v : [], L = pop.only ? all.filter(x => x[0] > 0) : all, [mn, mi] = METS[pop.m], F = x => (mi ? '' : '¥') + W1(x), d = data[pop.id];
+      let body = `<div class="emp">${wE(V ? '近30天没有符合条件的视频' : d && d.no ? d.no : pop.msg || '')}</div>`;
+      if (L.length) {
+        const a = L.map(x => x[mi]), mx = Math.max(...a, 1), p = Math.pow(10, Math.floor(Math.log10(mx))), top = [1, 2, 2.5, 4, 5, 8, 10].map(f => f * p).find(x => x >= mx), avg = a.reduce((x, y) => x + y, 0) / a.length;
+        const Wd = 820, Ht = 330, l = 62, R = 78, T = 26, B = 44, cw = (Wd - l - R) / L.length, ph = Ht - T - B, yy = v => T + ph - v / top * ph;
+        let g = ''; for (let i = 0; i <= 4; i++) g += `<line x1="${l}" x2="${Wd - R}" y1="${yy(top * i / 4)}" y2="${yy(top * i / 4)}" stroke="#eef0f2"/><text x="${l - 8}" y="${yy(top * i / 4) + 4}" text-anchor="end" fill="#8f959e" font-size="11">${W1(top * i / 4)}</text>`;
+        L.forEach((x, i) => {
+          const cx = l + i * cw + cw / 2, bw = Math.min(14, cw * .45), y = yy(a[i]), t = new Date(x[5] * 1000 + 288e5).toISOString();
+          g += `<g class="xb" data-i="${i}"><rect x="${cx - cw / 2}" y="${T}" width="${cw}" height="${ph + B}" fill="transparent"/><rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(T + ph - y, 1)}" rx="1" fill="${x[0] > 0 ? '#f5487f' : '#5b8ff9'}"/><text x="${cx}" y="${y - 5}" text-anchor="middle" fill="#646a73" font-size="11">${W1(a[i])}</text><text x="${cx}" y="${Ht - B + 16}" text-anchor="middle" fill="#8f959e" font-size="10">${x[5] ? t.slice(5, 10) : ''}</text><text x="${cx}" y="${Ht - B + 29}" text-anchor="middle" fill="#8f959e" font-size="10">${x[5] ? t.slice(11, 16) : ''}</text></g>`;
+        });
+        g += `<line x1="${l}" x2="${Wd - R}" y1="${yy(avg)}" y2="${yy(avg)}" stroke="#f5487f" stroke-dasharray="3 3"/><text x="${Wd - R + 4}" y="${yy(avg) + 4}" fill="#f5487f" font-size="11">均值${W1(avg)}</text>`;
+        body = `<div class="sum"><b>结果概览</b>　最新${L.length}条视频中最低${mn} <b>${F(Math.min(...a))}</b>　最高${mn} <b>${F(Math.max(...a))}</b>　${mn}均值为 <b>${F(avg)}</b></div><div class="lab">${mn}<i style="background:#f5487f"></i>有成交<i style="background:#5b8ff9"></i>没有成交</div><svg viewBox="0 0 ${Wd} ${Ht}" width="100%" style="display:block">${g}</svg><div class="tp"></div>`;
+      }
+      el.innerHTML = `<div class="hd"><b>${wE(r.n)} · 近30天最新${all.length || 15}条带货视频</b><span class="seg" title="在卡片上点鼠标右键可切换"><span data-s="0" class="${pop.only ? '' : 'on'}">全部</span><span data-s="1" class="${pop.only ? 'on' : ''}">只看有成交</span></span></div><div class="met">${METS.map((x, i) => `<span data-k="${i}" class="${i === pop.m ? 'on' : ''}">${x[0]}</span>`).join('')}</div>${body}`;
+      el.onclick = e => { const q = e.target.dataset; if (q.k) { pop.m = +q.k; popFill(); } else if (q.s) { pop.only = +q.s; popFill(); } else { const b = e.target.closest('.xb'), x = b && L[b.dataset.i]; if (x && /^https:\/\/weixin\.qq\.com\//.test(x[6])) PW.open(x[6], '_blank', 'noopener'); } };
+      const tpE = el.querySelector('.tp'), sv = el.querySelector('svg');
+      if (sv) el.querySelectorAll('.xb').forEach(b => { b.onmouseenter = () => {
+        const x = L[b.dataset.i]; el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); b.classList.add('on'); sv.classList.add('sel');
+        tpE.innerHTML = `<div class="t">${wE(x[4] || '（这条视频没有文字标题）')}</div><div>成交 <b>¥${W1(x[0])}</b>　点赞 ${W1(x[7])}　评论 ${W1(x[8])}　转发 ${W1(x[9])}</div><div class="g">商品：${wE(x[3] || '—')}${x[1] ? `　¥${x[1]}` : ''}</div><div class="g">店铺：${wE(x[2] || '—')}</div>${x[6] ? '<div class="g">点击柱子打开这条视频</div>' : ''}`; tpE.style.display = 'block';
+        const q = el.getBoundingClientRect(), c = b.children[1].getBoundingClientRect(), z = sv.getBoundingClientRect(), hh = tpE.offsetHeight, dn = z.bottom + 6 + hh <= innerHeight - 8;
+        tpE.style.left = Math.max(4, Math.min(c.left + c.width / 2 - q.left - 150, q.width - 304)) + 'px'; tpE.style.top = (dn ? z.bottom - q.top + 2 : z.top - q.top - hh - 2) + 'px';
+      }; });
+      if (sv) sv.onmouseleave = () => { sv.classList.remove('sel'); el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); tpE.style.display = 'none'; };
+      const s = host(), tr = s && [...s.querySelectorAll('#xtc-wx tr[data-id]')].find(x => x.dataset.id === pop.id), n = tr && tr.querySelector('.nm').getBoundingClientRect();
+      if (n) { el.style.left = Math.max(8, Math.min(n.right + 14, innerWidth - el.offsetWidth - 8)) + 'px'; el.style.top = Math.max(8, Math.min(n.top + n.height / 2 - el.offsetHeight / 2, innerHeight - el.offsetHeight - 8)) + 'px'; }
+    };
     const click = e => {
       const t = e.target, b = t.closest('button'), tr = t.closest('tr[data-id]'), th = t.closest('th[data-k]');
       if (b && b.dataset.f) flt = b.dataset.f;
@@ -189,7 +320,11 @@
       else if (b && b.dataset.a === 'off') { localStorage.setItem(KM, localStorage.getItem(KM) === '1' ? '0' : '1'); next(); }
       else if (b && b.dataset.a === 'pause') { if (stop) { stop = ''; failRun = 0; wS(KP, 0); } else wS(KP, paused() ? 0 : 1); next(); }
       else if (th) { const k = th.dataset.k; sort = sort && sort[0] === k ? (sort[1] === 1 ? [k, -1] : null) : [k, 1]; }
-      else if (tr && t.classList.contains('sr')) { const id = tr.dataset.id; if (fav[id]) delete fav[id]; else { const r = list.find(x => x.id === id); if (r) fav[id] = Object.assign({}, r, { d: data[id] }); } wS(KF, fav); }
+      else if (b && b.dataset.a === 'csv') return csvOut();
+      else if (b && b.dataset.a === 'blk') return blkPanel(b);
+      else if (t.dataset && t.dataset.c === 'zero') { hide0 = t.checked; wS(KZ, hide0 ? 1 : 0); }
+      else if (tr && t.classList.contains('big')) return bigEdit(t, tr.dataset.id);
+      else if (tr && t.classList.contains('sr')) favTog(tr.dataset.id);
       else if (tr && (t.classList.contains('lk') || t.classList.contains('nm'))) return openRow(tr.dataset.id);
       else return;
       wxDraw();
@@ -201,14 +336,15 @@
       const show = mode === 'video' && list.length > 0, off = localStorage.getItem(KM) === '1';
       box.classList.toggle('xw-on', show && !off);
       if (!show) { if (el) el.remove(); lastSig = ''; return; }
-      if (!el || el.parentNode !== box) { if (el) el.remove(); el = document.createElement('div'); el.id = 'xtc-wx'; el.addEventListener('click', click); box.insertBefore(el, box.firstChild); lastSig = ''; }
-      const left = queue.filter(r => !fresh(r.id)).length + (cur ? 1 : 0);
+      if (!el || el.parentNode !== box) { if (el) el.remove(); el = document.createElement('div'); el.id = 'xtc-wx'; el.addEventListener('click', click); el.addEventListener('contextmenu', ctx); el.addEventListener('mouseover', over); el.addEventListener('mouseout', out); box.insertBefore(el, box.firstChild); lastSig = ''; }
+      const left = queue.filter(r => r.force || !fresh(r.id)).length + (cur ? 1 : 0);
       const st = stop ? stop : left ? `${paused() ? '已暂停' : '正在读取精确成交'}，本页还剩 ${left} 位` : '本页已读完';
       const h = off ? `<div class="bar"><button data-a="off">切到商家视角</button></div>`
-        : `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}<span class="st">${wE(st)}</span>${left || stop ? `<button data-a="pause">${stop || paused() ? '继续' : '暂停'}</button>` : ''}<button data-a="off">官方表格</button></div>`
+        : `<div class="bar"><button data-a="off">切回微信原列表</button><label><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天视频 0 成交</label><button data-a="csv">导出 CSV</button>${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}<span class="st">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${wE(st)} · 今日已读 ${used()}/${WX_DAY}</span>${left || stop ? `<button data-a="pause">${stop || paused() ? '继续' : '暂停'}</button>` : ''}</div>`
+        + `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}</div>`
         + `<div class="bar"><span style="color:#888;font-size:13px">全站排序</span>${offThs(s).map(e => txt(e)).map(n => `<button data-o="${wE(n)}" class="${ord[0] && ordN === n ? 'on' : ''}">${wE(n.replace(/^近30日(带货)?/, ''))}${ord[0] && ordN === n ? ord[1] === 1 ? ' ↑' : ' ↓' : ''}</button>`).join('')}<span style="color:#aaa;font-size:12px">上面的筛选和点表头排序，只管当前这一页</span></div>`
         + `<div class="scr"><table><tr><th>带货者</th>${COL.map(([k, t]) => `<th data-k="${k}" class="${sort && sort[0] === k ? 'on' : ''}">${t}${sort && sort[0] === k ? sort[1] === 1 ? ' ↓' : ' ↑' : ''}</th>`).join('')}<th>给谁带货（成交占比）</th><th>操作</th></tr>${view().map(line).join('') || '<tr><td colspan="9" class="w">没有符合的带货者</td></tr>'}</table></div>`;
-      if (h !== lastSig) { lastSig = h; el.innerHTML = h; }
+      if (h !== lastSig && !el.querySelector('.big.edit')) { lastSig = h; el.innerHTML = h; dim(); }   // 正在改标签时不重画
     };
     setInterval(wxDraw, 1000);   // 单页应用切路由、页面重画后把表补回来（内容没变不动 DOM）
     PW.__xtcWx = { state: () => ({ mode, n: list.length, q: queue.length, cur: cur && cur.n, stop, used: used(), done: list.filter(r => fresh(r.id)).length }), calc };
@@ -757,7 +893,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.80';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.81';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
