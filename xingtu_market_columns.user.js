@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.84
+// @version      3.85
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -193,7 +193,8 @@
       if (x === lastS || !lsig) return; lastS = x; try { sessionStorage.setItem(KS, x); localStorage.setItem(KS, x); } catch (e) {}
     };
     const restore = async () => {
-      const o = lastGet(); if (!o || !o.tab) { back = false; tClr(timer); timer = tSet(next, 1500); return; }
+      const o = lastGet(); if (o && o.sig) try { o.sig = sigOf(JSON.parse(o.sig)); } catch (e) {}
+      if (!o || !o.tab) { back = false; tClr(timer); timer = tSet(next, 1500); return; }
       await until(host, 1e9);   // 先开了别的页面、之后才点进带货者广场也能恢复
       if (o.mode === 'video' && o.list.length && Date.now() - o.at < WX_TTL) { keep = o; list = o.list; at = o.at; lsig = o.sig; mode = 'video'; ord = o.ord; ordN = o.ordN; flt = o.flt || 'all'; queue = list.filter(need); wxDraw(); }
       // 恢复途中用户自己点了或打字了：立刻让位，以用户的操作为准。两边同时操作会让微信页面内部报错、翻页栏消失
@@ -215,6 +216,7 @@
       if (!keep) { list = nat; at = Date.now(); lsig = natSig; list.forEach(hollow); setQ(mode === 'video' ? list.filter(need) : []); }
       wxDraw(); tClr(timer); timer = tSet(next, 1500);
     };
+    const sigOf = f => JSON.stringify(Object.assign({}, f, { randomSeed: 0 }, +f.sortKey ? {} : { sortDirection: 0 }));   // 没排序时方向有 0 和 1 两种写法（点过排序又取消就变 0），是一回事
     let natSig = '', natMode = '', natOrd = [0, 0];
     const swap = () => { keep = null; list = nat; at = Date.now(); list.forEach(hollow); sort = null; flt = 'all'; setQ(list.filter(need)); tClr(timer); timer = tSet(next, 1500); };
     setTimeout(restore, 0); setInterval(lastPut, 1000);
@@ -224,7 +226,7 @@
       if (!/getSquareTalentList/.test(u) || f.finderUsername || f.limit !== 20 || j.code !== 0) return;
       const m = +f.isLiveFinder ? 'live' : +f.isMpPromoter ? 'mp' : 'video', tb = tabNow();
       if (tb && tb !== (m === 'video' && !+f.isVideoFinder ? 'all' : m)) return;   // 已经切走的页签迟到的结果：不能盖掉当前页签
-      natMode = m; natOrd = [+f.sortKey || 0, +f.sortDirection || 0]; natSig = JSON.stringify(Object.assign({}, f, { randomSeed: 0 }));
+      natMode = m; natOrd = [+f.sortKey || 0, +f.sortDirection || 0]; natSig = sigOf(f);
       if (!back || !keep) { mode = natMode; ord = natOrd; if (!ord[0]) ordN = ''; }
       const sig = natSig, L = (j.list || []).map(row);
       if (again) { const g = again; again = null; if (ord[0] && ord[1] === 1) { setTimeout(g, 250); return; } }
@@ -998,7 +1000,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.84';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.85';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
