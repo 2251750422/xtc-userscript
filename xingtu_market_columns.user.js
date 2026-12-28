@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.86
+// @version      3.87
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -389,19 +389,21 @@
       if (!vids[id] && !(data[id] && data[id].no && fresh(id))) { const x = again1(id); pop.msg = x || '正在读取这位的近30天视频，约半分钟…'; }
       popFill(); dim(); el.animate([{ opacity: 0, transform: 'translateX(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'ease-out' });
     };
+    // 件数＝成交额÷标价，正好除尽才算（按分比，不四舍五入）；除不尽说明有优惠或多种规格，不猜
+    const pcs = x => { const g = Math.round(x[0] * 100), p = Math.round(x[1] * 100); return g > 0 && p > 0 && g % p === 0 ? g / p : 0; };
     const popFill = () => {
       const el = pop.el; if (!el) return; const r = who(pop.id), V = vids[pop.id], all = V ? V.v : [], L = pop.only ? all.filter(x => x[0] > 0) : all, [mn, mi] = METS[pop.m], F = x => (mi ? '' : '¥') + W1(x), d = data[pop.id];
       let body = `<div class="emp">${wE(V ? '近30天没有符合条件的视频' : d && d.no ? d.no : pop.msg || '')}</div>`;
       if (L.length) {
         const a = L.map(x => x[mi]), mx = Math.max(...a, 1), p = Math.pow(10, Math.floor(Math.log10(mx))), top = [1, 2, 2.5, 4, 5, 8, 10].map(f => f * p).find(x => x >= mx), avg = a.reduce((x, y) => x + y, 0) / a.length;
-        const Wd = 820, Ht = 330, l = 62, R = 78, T = 26, B = 44, cw = (Wd - l - R) / L.length, ph = Ht - T - B, yy = v => T + ph - v / top * ph;
+        const Wd = 820, Ht = 342, l = 62, R = 78, T = 38, B = 44, cw = (Wd - l - R) / L.length, ph = Ht - T - B, yy = v => T + ph - v / top * ph;
         let g = ''; for (let i = 0; i <= 4; i++) g += `<line x1="${l}" x2="${Wd - R}" y1="${yy(top * i / 4)}" y2="${yy(top * i / 4)}" stroke="rgba(0,0,0,.08)"/><text x="${l - 8}" y="${yy(top * i / 4) + 4}" text-anchor="end" fill="rgba(0,0,0,.55)" font-size="11">${W1(top * i / 4)}</text>`;
         L.forEach((x, i) => {
           const cx = l + i * cw + cw / 2, bw = Math.min(14, cw * .45), y = yy(a[i]), t = new Date(x[5] * 1000 + 288e5).toISOString();
-          g += `<g class="xb" data-i="${i}"><rect x="${cx - cw / 2}" y="${T}" width="${cw}" height="${ph + B}" fill="transparent"/><rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(T + ph - y, 1)}" rx="1" fill="${x[0] > 0 ? '#0ab8a6' : '#c4c9ce'}"/><text x="${cx}" y="${y - 5}" text-anchor="middle" fill="rgba(0,0,0,.9)" font-size="11">${W1(a[i])}</text><text x="${cx}" y="${Ht - B + 16}" text-anchor="middle" fill="rgba(0,0,0,.55)" font-size="10">${x[5] ? t.slice(5, 10) : ''}</text><text x="${cx}" y="${Ht - B + 29}" text-anchor="middle" fill="rgba(0,0,0,.55)" font-size="10">${x[5] ? t.slice(11, 16) : ''}</text></g>`;
+          g += `<g class="xb" data-i="${i}"><rect x="${cx - cw / 2}" y="${T}" width="${cw}" height="${ph + B}" fill="transparent"/><rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(T + ph - y, 1)}" rx="1" fill="${x[0] > 0 ? '#0ab8a6' : '#c4c9ce'}"/><text x="${cx}" y="${y - 5}" text-anchor="middle" fill="rgba(0,0,0,.9)" font-size="11">${W1(a[i])}</text>${!mi && pcs(x) ? `<text class="pc" x="${cx}" y="${y - 19}" text-anchor="middle" fill="#576b95" font-size="11">${W1(pcs(x))}件</text>` : ''}<text x="${cx}" y="${Ht - B + 16}" text-anchor="middle" fill="rgba(0,0,0,.55)" font-size="10">${x[5] ? t.slice(5, 10) : ''}</text><text x="${cx}" y="${Ht - B + 29}" text-anchor="middle" fill="rgba(0,0,0,.55)" font-size="10">${x[5] ? t.slice(11, 16) : ''}</text></g>`;
         });
         g += `<line x1="${l}" x2="${Wd - R}" y1="${yy(avg)}" y2="${yy(avg)}" stroke="#0ab8a6" stroke-dasharray="3 3"/><text x="${Wd - R + 4}" y="${yy(avg) + 4}" fill="#0ab8a6" font-size="11">均值${W1(avg)}</text>`;
-        body = `<div class="sum"><b>结果概览</b>　最新${L.length}条视频中最低${mn} <b>${F(Math.min(...a))}</b>　最高${mn} <b>${F(Math.max(...a))}</b>　${mn}均值为 <b>${F(avg)}</b></div><div class="lab">${mn}<i style="background:#0ab8a6"></i>有成交<i style="background:#c4c9ce"></i>没有成交</div><svg viewBox="0 0 ${Wd} ${Ht}" width="100%" style="display:block">${g}</svg><div class="tp"></div>`;
+        body = `<div class="sum"><b>结果概览</b>　最新${L.length}条视频中最低${mn} <b>${F(Math.min(...a))}</b>　最高${mn} <b>${F(Math.max(...a))}</b>　${mn}均值为 <b>${F(avg)}</b></div><div class="lab">${mn}<i style="background:#0ab8a6"></i>有成交<i style="background:#c4c9ce"></i>没有成交${mi ? '' : '<span style="margin-left:14px" title="除不尽说明有优惠或多种规格，算不准，所以不标">件数＝成交额÷标价，除不尽的不标</span>'}</div><svg viewBox="0 0 ${Wd} ${Ht}" width="100%" style="display:block">${g}</svg><div class="tp"></div>`;
       }
       const fd = d || r.d, fans = fd && fd.f ? `<div class="fan">粉丝画像　${fd.f.length ? fd.f.map(x => `<span>${wE(x[0])} <b>${x[1]}%</b></span>`).join('') : '官方显示没有足够的粉丝数据'}${fd.q && fd.q[3] ? `<span>达人近30天客单价 <b>${wE(fd.q[3])}</b></span>` : ''}</div>` : '';
       el.innerHTML = `<div class="hd"><b>${wE(r.n)} · 近30天最新${all.length || 15}条带货视频</b><span class="seg" title="在卡片上点鼠标右键可切换"><span data-s="0" class="${pop.only ? '' : 'on'}">全部</span><span data-s="1" class="${pop.only ? 'on' : ''}">只看有成交</span></span></div><div class="met">${METS.map((x, i) => `<span data-k="${i}" class="${i === pop.m ? 'on' : ''}">${x[0]}</span>`).join('')}</div>${fans}${body}`;
@@ -409,7 +411,7 @@
       const tpE = el.querySelector('.tp'), sv = el.querySelector('svg');
       if (sv) el.querySelectorAll('.xb').forEach(b => { b.onmouseenter = () => {
         const x = L[b.dataset.i]; el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); b.classList.add('on'); sv.classList.add('sel');
-        tpE.innerHTML = `<div class="t">${wE(x[4] || '（这条视频没有文字标题）')}</div><div>本条视频成交 <b>¥${W1(x[0])}</b>　点赞 ${W1(x[7])}　评论 ${W1(x[8])}　转发 ${W1(x[9])}</div><div class="g">商品：${wE(x[3] || '—')}${x[1] ? `　¥${x[1]}` : ''}</div><div class="g">店铺：${wE(x[2] || '—')}</div>${x[6] ? '<div class="g">点击柱子打开这条视频</div>' : ''}`; tpE.style.display = 'block';
+        tpE.innerHTML = `<div class="t">${wE(x[4] || '（这条视频没有文字标题）')}</div><div>本条视频成交 <b>¥${W1(x[0])}</b>${pcs(x) ? `（合 ${W1(pcs(x))} 件）` : ''}　点赞 ${W1(x[7])}　评论 ${W1(x[8])}　转发 ${W1(x[9])}</div><div class="g">商品：${wE(x[3] || '—')}${x[1] ? `　¥${x[1]}` : ''}</div><div class="g">店铺：${wE(x[2] || '—')}</div>${x[6] ? '<div class="g">点击柱子打开这条视频</div>' : ''}`; tpE.style.display = 'block';
         const q = el.getBoundingClientRect(), c = b.children[1].getBoundingClientRect(), z = sv.getBoundingClientRect(), rt = c.left + c.width / 2 < z.left + z.width / 2;
         tpE.style.left = (rt ? c.right + 12 : c.left - 312) - q.left + 'px'; tpE.style.top = z.top - q.top + 20 + 'px';   // 放在柱子旁边的图表空白处，不压住上面的概览和选项
       }; });
@@ -1006,7 +1008,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.86';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.87';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
