@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.81
+// @version      3.82
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -165,7 +165,7 @@
       const c = has ? d.top3 <= 40 ? '#07a35a' : d.top3 >= 70 ? '#e5484d' : '#d08700' : '';
       const part = has && d.n < d.tot ? `<p title="视频太多，只读了前 ${d.n} 条">已读 ${d.n}/${d.tot} 条</p>` : '';
       return `<tr data-id="${wE(r.id)}"${fav[r.id] ? ' class="fav"' : ''}><td><div class="u"><img referrerpolicy="no-referrer" src="${wE(r.img)}"><div><span class="nm" title="${wE(r.n)}">${wE(r.n)}</span><span class="sr${fav[r.id] ? ' on' : ''}" title="收藏">${fav[r.id] ? '★' : '☆'}</span><p>粉 ${wE(r.fans)} · ${wE(r.cat.join(' '))}</p><p>${tags(r, d)}</p></div>${bigH(r.id)}</div></td>`
-        + (has ? `<td><b class="m">¥${W1(d.s)}</b>${part}</td><td>${d.n}</td><td><b>¥${W1(d.med)}</b></td><td>${d.hit} 条<p>${d.n ? Math.round(d.hit / d.n * 100) : 0}%</p></td><td>${d.s ? `<b style="color:${c}">${Math.round(d.top3)}%</b><div class="pb"><u style="width:${Math.min(100, d.top3)}%;background:${c}"></u></div>` : '-'}</td><td>${d.pr ? '¥' + d.pr : '-'}</td><td>${d.s ? d.sh.map(x => `<div class="s"><span title="${wE(x[0])}">${wE(x[0])}</span><em>${x[1]}%</em></div>`).join('') + `<p>共 ${d.ns} 家</p>` : '-'}</td>`
+        + (has ? `<td title="上面是近30天发布的带货视频成交合计；官方区间还可能包含更早发布、仍在出单的视频，所以两个数会不一样"><b class="m">¥${W1(d.s)}</b>${part}${r.gmv ? `<p>官方 ${wE(r.gmv)}</p>` : ''}</td><td>${d.n}</td><td><b>¥${W1(d.med)}</b></td><td>${d.hit} 条<p>${d.n ? Math.round(d.hit / d.n * 100) : 0}%</p></td><td>${d.s ? `<b style="color:${c}">${Math.round(d.top3)}%</b><div class="pb"><u style="width:${Math.min(100, d.top3)}%;background:${c}"></u></div>` : '-'}</td><td>${d.pr ? '¥' + d.pr : '-'}</td><td>${d.s ? d.sh.map(x => `<div class="s"><span title="${wE(x[0])}">${wE(x[0])}</span><em>${x[1]}%</em></div>`).join('') + `<p>共 ${d.ns} 家</p>` : '-'}</td>`
           : `<td>${wE(r.gmv)}<p>官方区间</p></td><td>${wE(r.cnt)}</td><td colspan="5" class="w">${wt}</td>`)
         + `<td><span class="lk">详情</span></td></tr>`;
     };
@@ -174,7 +174,7 @@
     const view = () => {
       let L = flt === 'fav' ? Object.values(fav) : list; const D = r => data[r.id] && !data[r.id].no ? data[r.id] : r.d && !r.d.no ? r.d : null;
       L = L.filter(r => !blk[r.id]);
-      if (hide0) L = L.filter(r => { const d = D(r); return d ? d.s > 0 : !/^[￥¥]?0$/.test(r.gmv); });
+      if (hide0) L = L.filter(r => { const d = D(r); return (d && d.s > 0) || !/^[￥¥]?0?$/.test(String(r.gmv || '').trim()) || (!d && !r.gmv); });
       if (flt === 'ok') L = L.filter(r => { const d = D(r); return d && d.s && d.n >= 5 && d.top3 <= 40; });
       if (flt === 'multi') L = L.filter(r => { const d = D(r); return !d || d.ns !== 1; });
       if (flt === 'tel') L = L.filter(r => r.tel);
@@ -263,7 +263,7 @@
     };
     const csvOut = () => {
       const D = r => data[r.id] && !data[r.id].no ? data[r.id] : r.d && !r.d.no ? r.d : null, L = view();
-      const rows = [['带货者', '小店AppID', '粉丝区间', '类目', '我的标签', '官方成交区间', '近30天视频成交', '带货视频数', '已读条数', '单条中位成交', '过万视频数', '前3条占比%', '商品价位中位', '店铺1', '店铺1占比%', '店铺2', '店铺2占比%', '店铺数', '有联系方式', '有认证']].concat(L.map(r => { const d = D(r), a = (d && d.sh[0]) || ['', ''], b = (d && d.sh[1]) || ['', '']; return [r.n, r.id, r.fans, r.cat.join(' '), big[r.id] || '', r.gmv, d ? d.s : '', d ? d.tot : r.cnt, d ? d.n : '', d ? d.med : '', d ? d.hit : '', d ? d.top3 : '', d ? d.pr : '', a[0], a[1], b[0], b[1], d ? d.ns : '', r.tel ? '是' : '', r.cert ? '是' : '']; }));
+      const rows = [['带货者', '小店AppID', '粉丝区间', '类目', '我的标签', '官方视频成交区间', '近30天发布视频成交合计', '带货视频数', '已读条数', '单条中位成交', '过万视频数', '前3条占比%', '商品价位中位', '店铺1', '店铺1占比%', '店铺2', '店铺2占比%', '店铺数', '有联系方式', '有认证']].concat(L.map(r => { const d = D(r), a = (d && d.sh[0]) || ['', ''], b = (d && d.sh[1]) || ['', '']; return [r.n, r.id, r.fans, r.cat.join(' '), big[r.id] || '', r.gmv, d ? d.s : '', d ? d.tot : r.cnt, d ? d.n : '', d ? d.med : '', d ? d.hit : '', d ? d.top3 : '', d ? d.pr : '', a[0], a[1], b[0], b[1], d ? d.ns : '', r.tel ? '是' : '', r.cert ? '是' : '']; }));
       const cell = v => { let t = String(v == null ? '' : v); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(x => x.map(cell).join(',')).join('\n')], { type: 'text/csv' })); a.download = `微信小店带货者_${today()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       wcss(); tip(`已导出 ${L.length} 位`);
@@ -893,7 +893,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.81';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.82';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
