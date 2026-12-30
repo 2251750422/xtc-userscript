@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.93
+// @version      3.94
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -94,7 +94,7 @@
       if (!b) return; const t = b.transaction('v', 'readwrite'), o = t.objectStore('v');
       for (const [k, v] of Object.entries(vids)) o.put(v, k);   // 旧版存在 localStorage 的搬过来，搬成了才删旧的
       o.openCursor().onsuccess = e => { const c = e.target.result; if (!c) return; if (Date.now() - c.value.t > 2592e6) c.delete(); else if (!vids[c.key]) vids[c.key] = c.value; c.continue(); };
-      t.oncomplete = () => localStorage.removeItem(KV);
+      t.oncomplete = () => { localStorage.removeItem(KV); tClr(timer); timer = tSet(next, 1500); };   // 明细到齐了才知道谁缺商品图
     });
     const today = () => new Date(Date.now() + 288e5).toISOString().slice(0, 10);   // 北京时间
     const own = () => { const d = wJ(KD, {}); return d.d === today() ? d.n : 0; }, othS = k => localStorage.getItem(KG) ? wJ(KO, []).reduce((a, q) => a + (q.d === today() ? Math.max(+q[k] || 0, +q.n || 0) : 0), 0) : 0;
@@ -124,6 +124,9 @@
     const none = r => /^[￥¥]?0$/.test(String(r.gmv).trim()) && /^0$/.test(String(r.cnt).trim());   // 官方写明 0 成交 0 条视频，不用花额度去读
     const need = r => r.u && !fresh(r.id) && !blk[r.id] && !none(r);
     const paused = () => wJ(KP, 0) === 1;
+    // 3.92 以前读的明细没存商品图：排在新达人后面补读一遍。im＝已按新格式读过（真没图的不再重读）
+    const noImg = id => { const V = vids[id]; return !!V && !V.im && V.v.some(x => x[3]) && !V.v.some(x => x[10]); };
+    const pics = () => mode === 'video' ? list.filter(r => r.u && !blk[r.id] && noImg(r.id)) : [];
 
     // 停止原因所有标签页共用、刷新后仍有效：微信提示过之后，要用户点「继续」才会再读
     const stopMsg = () => wJ(KE, '') || (used() >= WX_DAY ? `今天已读满 ${WX_DAY} 位，明天继续` : '');
@@ -134,8 +137,8 @@
       queue = L;
     };
     const sync = () => { const o = wJ(K, {}), got = []; for (const id in o) if (!data[id] || o[id].t > data[id].t) { data[id] = o[id]; got.push(id); } return got; };   // 收下别的标签页读到的
-    const trim = () => { while (queue.length && fresh(queue[0].id) && !queue[0].force) queue.shift(); return queue.length; };
-    const can = () => !back && !cur && !stopMsg() && !paused() && localStorage.getItem(KM) !== '1' && !!(trim() || used() < WX_REST && rest().length);
+    const trim = () => { while (queue.length && (queue[0].pic ? !noImg(queue[0].id) : fresh(queue[0].id) && !queue[0].force)) queue.shift(); return queue.length; };
+    const can = () => !back && !cur && !stopMsg() && !paused() && localStorage.getItem(KM) !== '1' && !!(trim() || used() < WX_REST && (rest().length || pics().length));
     const next = () => {
       tClr(timer);
       if (cur || asking || back) return;
@@ -147,7 +150,7 @@
         if (document.hidden && front) { timer = tSet(next, 15000); return; }   // 用户正看着另一个标签页，那一页还没读完：让它先读
         if (!document.hidden && queue.length) wS(KW, [ME, Date.now()]); else if (w[0] === ME) localStorage.removeItem(KW);
         if (!await grant()) { wxDraw(); if (!stopMsg()) timer = tSet(next, 6e4); return; } if (!can()) return wxDraw();
-        start(queue.length ? queue.shift() : rest()[0]);
+        start(queue.length ? queue.shift() : rest()[0] || Object.assign({}, pics()[0], { pic: 1 }));
         return new Promise(r => { free = r; });
       }).catch(() => { asking = false; });
     };
@@ -167,12 +170,13 @@
       const r0 = cur, id = cur.id, un = free; cur = free = null; tSet(un, WX_GAP);   // 隔 4 秒才放锁，别的标签页也得等
       { const q = wJ(KQ, []), l = q.filter(x => x.id !== id); if (l.length < q.length) wS(KQ, l); }
       if (m.bad && !/未绑定/.test(m.bad)) wS(KE, '微信提示：' + m.bad + '，已停止读取');
+      else if (r0.pic && vids[id] && (m.bad || m.err || !m.vids.length)) { vids[id].im = 1; if (m.err && ++failRun >= 3) wS(KE, '连续 3 位没读到，已停止'); }   // 补图没读成：原来的成交数据照留
       else if (m.bad) data[id] = Object.assign({ t: Date.now(), no: '没有视频号明细' }, m.ext || {}, { qn: d30((m.ext || {}).q) });
       else if (m.err) { data[id] = { t: Date.now(), no: '没读到，1 小时后可重试' }; if (++failRun >= 3) wS(KE, '连续 3 位没读到，已停止'); }
       else { failRun = 0; data[id] = Object.assign(calc(m.vids, m.total), m.ext || {}); data[id].qn = d30(data[id].q);
-        vids[id] = { t: Date.now(), v: [...m.vids].sort((a, b) => b[5] - a[5]).slice(0, 15).reverse() };   // 最新 15 条，旧→新
+        vids[id] = { t: Date.now(), im: 1, v: [...m.vids].sort((a, b) => b[5] - a[5]).slice(0, 15).reverse() };   // 最新 15 条，旧→新
         if (fav[id]) { fav[id].d = data[id]; wS(KF, fav); } }
-      hollow(r0); if (vids[id]) vPut(id); save(); wxDraw(); if (pop.id === id) popFill(); next();
+      hollow(r0); if (vids[id]) vPut(id); save(); wxDraw(); if (pop.id === id) { popFill(); const h = pop.el && pop.el.querySelector('.xb:hover'); if (h) h.onmouseenter(); } next();
     };
     PW.addEventListener('message', e => { if (e.origin === location.origin && e.data && e.data.xtcWx && frame && e.source === frame.contentWindow) finish(e.data); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) next(); });
@@ -498,6 +502,7 @@
       el.onmouseenter = () => clearTimeout(pop.t2); el.onmouseleave = popSoon;
       el.oncontextmenu = e => { e.preventDefault(); pop.only ^= 1; popFill(); };   // 和星图一样：卡片上点右键切换
       if (!vids[id] && !(data[id] && data[id].no && fresh(id))) { const x = again1(id); pop.msg = x || '正在读取这位的近30天视频，约半分钟…'; }
+      else if (noImg(id) && !again1(id) && queue[0] && queue[0].id === id) queue[0].pic = 1;   // 缺商品图：先补这位
       popFill(); dim(); el.animate([{ opacity: 0, transform: 'translateX(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'ease-out' });
     };
     // 件数＝成交额÷标价，正好除尽才算（按分比，不四舍五入）；除不尽说明有优惠或多种规格，不猜
@@ -562,9 +567,9 @@
       box.classList.toggle('xw-on', show && !off);
       if (!show) { if (el) el.remove(); lastSig = ''; return; }
       if (!el || el.parentNode !== box) { if (el) el.remove(); el = document.createElement('div'); el.id = 'xtc-wx'; el.addEventListener('click', click); el.addEventListener('contextmenu', ctx); el.addEventListener('mouseover', over); el.addEventListener('mouseout', out); box.insertBefore(el, box.firstChild); lastSig = ''; }
-      const left = queue.filter(r => r.force || !fresh(r.id)).length + (cur && list.some(r => r.id === cur.id) ? 1 : 0), more = rest().filter(r => !list.some(x => x.id === r.id)).length, stop = stopMsg(), hold = wJ(KE, '') || paused();
+      const left = queue.filter(r => !r.pic && (r.force || !fresh(r.id))).length + (cur && !cur.pic && list.some(r => r.id === cur.id) ? 1 : 0), more = rest().filter(r => !list.some(x => x.id === r.id)).length, pn = pics().length, stop = stopMsg(), hold = wJ(KE, '') || paused();
       const st = stop ? stop + (more ? `，翻过的页还有 ${more} 位在排队` : '') : left ? `${paused() ? '已暂停' : '正在读取精确成交'}，本页还剩 ${left} 位${more ? `，翻过的页还有 ${more} 位在排队` : ''}`
-        : !more ? '本页已读完' : paused() ? `已暂停，翻过的页还有 ${more} 位在排队` : used() >= WX_REST ? `本页已读完，翻过的页还有 ${more} 位明天接着读` : `本页已读完，正在补读翻过的页，还剩 ${more} 位`;
+        : !more && pn ? `本页已读完，${paused() ? `已暂停，还有 ${pn} 位缺商品图` : used() >= WX_REST && !(cur && cur.pic) ? `还有 ${pn} 位的商品图明天接着补` : `正在补商品图，还剩 ${pn} 位`}` : !more ? '本页已读完' : paused() ? `已暂停，翻过的页还有 ${more} 位在排队` : used() >= WX_REST ? `本页已读完，翻过的页还有 ${more} 位明天接着读` : `本页已读完，正在补读翻过的页，还剩 ${more} 位`;
       extGet();
       const h = off ? `<div class="bar"><button class="pri" data-a="off">切到商家视角</button></div>`
         : `<div class="bar"><button data-a="off">切回微信原列表</button><label><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天视频 0 成交</label><label title="近30天视频成交里，携程、美团、同程、飞猪、去哪儿、途牛的店合计占八成以上的达人；还没读到明细的不会被隐藏"><input type="checkbox" data-c="plat" ${hideP ? 'checked' : ''}> 隐藏主要带平台店的达人</label><button data-a="csv">导出 CSV</button><button data-a="sync" title="${wE(sySt && sySt !== 'ok' ? sySt : '收藏、标签、屏蔽、已读数据在几台电脑之间互通，每天的读取额度合并计算')}">${syLabel()}</button>${keep ? `<button data-a="swap" title="微信每次刷新都会随机推荐另一批人。现在保留的是你刷新前那批，点这里换成新的">保留了刷新前的名单（${ago(at)}）· 换一批</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}<span class="st" title="切到别的标签页也会继续读；翻过的页自动排队，正在看的这页优先。每天读到 ${WX_REST} 位后先不补旧页，剩下的留给你新打开的页">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${wE(st)} · 今日已读 ${used()}/${WX_DAY}</span>${left || more || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}</div>`
@@ -1119,7 +1124,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.93';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.94';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
