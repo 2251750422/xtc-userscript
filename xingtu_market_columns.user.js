@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.98
+// @version      3.99
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -660,8 +660,8 @@
         return;
       }
 
-      const K = 'xtcols_bp_v1', KF = 'xtcols_bp_fav', KD = 'xtcols_bp_day', KM = 'xtcols_bp_off', KP = 'xtcols_bp_pause', KV = 'xtcols_bp_vids', KB = 'xtcols_bp_block', KL = 'xtcols_bp_big', KZ = 'xtcols_bp_hide0', KN = 'xtcols_bp_nat', KS = 'xtcols_bp_last', KQ = 'xtcols_bp_line', KE = 'xtcols_bp_stop', KW = 'xtcols_bp_front', KG = 'xtcols_bp_gh', KO = 'xtcols_bp_others', ME = Math.random().toString(36).slice(2);
-      let data = wJ(K, {}), fav = wJ(KF, {}), vids = {}, blk = wJ(KB, {}), big = wJ(KL, {}), hide0 = wJ(KZ, 0) === 1, natOnly = wJ(KN, 0) === 1, list = [], mode = 0, flt = 'all', queue = [], cur = null, frame = null, timer = 0, guard = 0, asking = false, free = null, lastSig = '';
+      const K = 'xtcols_bp_v1', KF = 'xtcols_bp_fav', KD = 'xtcols_bp_day', KM = 'xtcols_bp_off', KP = 'xtcols_bp_pause', KV = 'xtcols_bp_vids', KB = 'xtcols_bp_block', KL = 'xtcols_bp_big', KZ = 'xtcols_bp_hide0', KS = 'xtcols_bp_last', KQ = 'xtcols_bp_line', KE = 'xtcols_bp_stop', KW = 'xtcols_bp_front', KG = 'xtcols_bp_gh', KO = 'xtcols_bp_others', ME = Math.random().toString(36).slice(2);
+      let data = wJ(K, {}), fav = wJ(KF, {}), vids = {}, blk = wJ(KB, {}), big = wJ(KL, {}), hide0 = wJ(KZ, 0) === 1, list = [], mode = 0, flt = 'all', queue = [], cur = null, frame = null, timer = 0, guard = 0, asking = false, free = null, lastSig = '';
       const vdb = new Promise(ok => { try { const q = indexedDB.open(KV, 1); q.onupgradeneeded = () => q.result.createObjectStore('v'); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); } catch (e) { ok(null); } });
       const vPut = id => vdb.then(b => { try { b.transaction('v', 'readwrite').objectStore('v').put(vids[id], id); } catch (e) {} });
       vdb.then(b => {
@@ -772,7 +772,7 @@
       // ---- 列表：跟着页面自己的请求走。第 1 页是新名单，后面的页往下接；换了条件之后才到的旧结果丢掉 ----
       let gen = 0, busy = 0, more = false, err = '', nat = 0, natSig = '', lsig = '', lastQ = {}, keep = null, back = true, at = 0, lastS = '', lmAt = 0, auto = 0;
       const sigOf = q => JSON.stringify(Object.keys(q).filter(k => !/^(page|refresh|search_id|page_size|size|ewid)$/.test(k) && !/token|bogus|^_|verify|^fp$|^msToken$/i.test(k)).sort().map(k => [k, q[k]]));
-      const add = L => { const by = new Map(list.map(r => [r.id, r])); for (const r of L) { const o = by.get(r.id); if (o) { for (const k of ['u', 'img', 'lt', 'vpay', 'wo', 'wp', 'kd']) o[k] = r[k]; } else { by.set(r.id, r); list.push(r); } } };
+      const add = L => { const by = new Map(list.map(r => [r.id, r])); for (const r of L) { const o = by.get(r.id); if (o) { for (const k of ['u', 'img', 'ts', 'lt', 'vpay', 'wo', 'wp', 'kd']) o[k] = r[k]; } else { by.set(r.id, r); list.push(r); } } };
       function feed(q) {
         const first = (+q.page || 1) === 1 || q.refresh === true || q.refresh === 'true'; if (first) gen++; const g = gen; busy = Date.now();
         return j => {
@@ -793,6 +793,25 @@
       const heads = () => [...document.querySelectorAll('.select_peoples_table .aurora-table-thead th.aurora-table-column-has-sorters')];
       const headOf = re => heads().find(e => re.test(txt(e))), dirOf = h => h ? h.getAttribute('aria-sort') || '' : '';
       const sorted = () => { const h = heads().find(dirOf); return h ? [txt(h), dirOf(h)] : ['', '']; };
+      // 隐藏投流：替用户点官方筛选「视频非推广流量占比」，由平台全站筛；勾没勾以平台实际请求里带没带这个条件为准
+      const RATE = ['60%-90%', '90%以上'], natOn = s => /common_range_selection_video_nature_rate\\*":\s*\[\s*[^\]\s]/.test(s || ''); let natBusy = 0;
+      const setNat = async on => {
+        if (natBusy) return; if (natOn(natSig) === on) { if (keep) swap(); return wxDraw(); }   // 显示的是刷新前的名单，平台那边已经是想要的状态
+        natBusy = on ? 1 : -1; wxDraw(); let ok = false, hit = 0;
+        try {
+          const shut = x => txt(x).replace(/\s+/g, ''), btn = () => { const t = [...document.querySelectorAll('.quick-filter *')].filter(x => !x.childElementCount && /^视频非推广流量占比/.test(shut(x))).pop(); return t && t.closest('button'); };
+          if (!btn()) { document.querySelectorAll('.quick-filter-button-enums-btn').forEach(b => /展开/.test(shut(b)) && b.click()); await nap(800); }
+          const b = btn(), open = () => [...document.querySelectorAll('.aurora-select-dropdown')].filter(e => e.offsetParent && !/hidden/.test(e.className) && e.textContent.includes('90%以上')).pop();
+          if (b) {
+            if (!open()) { b.click(); for (let i = 0; i < 15 && !open(); i++) await nap(200); }
+            for (const r of RATE) { const d = open(), it = d && [...d.querySelectorAll('[class*=option]')].filter(e => txt(e) === r).pop(); if (!it) continue; const box = it.closest('[aria-selected],.aurora-select-item-option,[class*=option-selected]') || it; if ((/selected/.test(box.className) || box.getAttribute('aria-selected') === 'true') !== on) { it.click(); hit = 1; await nap(900); } }
+            ['mousedown', 'mouseup', 'click'].forEach(k => document.body.dispatchEvent(new MouseEvent(k, { bubbles: true }))); await nap(300); if (open()) b.click();
+            for (let i = 0; hit && i < 40 && !(natOn(natSig) === on && !busy); i++) await nap(200);
+            ok = natOn(natSig) === on;
+          }
+        } catch (e) {}
+        natBusy = 0; wxDraw(); if (!ok) { wcss(); tip('没点成官方的「视频非推广流量占比」筛选，请在上方筛选区手动选'); }
+      };
       const loadMore = () => {   // 替官方表格滚到底，由官方自己请求下一页
         if (!more || back || err || auto > 2 || busy && Date.now() - busy < 8000 || flt === 'fav' || keep && natSig !== keep.sig) return;
         const b = document.querySelector('.select_peoples_table .aurora-table-body'); if (!b) return;
@@ -852,9 +871,8 @@
       const zero = r => !r.vs || r.vs[0] === 2 || r.vs[0] === 0 && !r.vs[1] && !r.vs[2] && !r.vs[3];
       // Ai预估利润＝达人到手佣金：官方结算区间（全渠道）× 类目佣金 × 0.9（平台抽佣金的 10%）。佣金是估的：官方最低 5%，拿不准的类目往低了取
       const COS = [[/服饰|内衣|鞋靴|箱包|美妆|个护/, 20], [/食品|饮料/, 12], [/滋补|生鲜|3C|数码|家电|珠宝|文玩|酒类/, 5]], cosOf = r => { const c = (r.cat || [])[0] || '', x = COS.find(y => y[0].test(c)); return x ? x[1] : 10; };
-      const pfT = r => { const a = r.ts; if (!a || a[0] === 2 || a[0] === 1) return amt(a); const k = cosOf(r) * .009, f = v => Math.round(v * k); return amt([0, f(a[1]), f(a[2]), f(a[3])]); };
+      const pfT = r => { const a = r.ts || r.vs; if (!a || a[0] === 2 || a[0] === 1) return amt(a); const k = cosOf(r) * .009, f = v => Math.round(v * k); return amt([0, f(a[1]), f(a[2]), f(a[3])]); };
       const pfH = r => { const t = pfT(r); return /^¥[^0]|^¥0-/.test(t) ? `<b class="pf">约${t}</b><p>按佣金 ${cosOf(r)}% 估</p>` : `<span class="w">${t}</span>`; };
-      const isNat = r => (r.tg || []).includes('非投放流量占比高');
       const CSS2 = `.xb-on .select_peoples_table{position:absolute!important;left:-9999px!important;top:0!important;width:1200px!important;height:700px!important;overflow:hidden!important;visibility:hidden!important;pointer-events:none!important}
 #xtc-bp button{border-radius:6px}#xtc-bp button[data-f].on{color:#1966ff;border-bottom-color:#1966ff}#xtc-bp th{background:#f7f8fa;font-weight:500;color:rgba(0,0,0,.9);padding:12px 10px;font-size:13px}#xtc-bp th button[data-o]{color:rgba(0,0,0,.9);font-weight:500}#xtc-bp th .t2 button[data-o]{color:rgba(0,0,0,.55);font-weight:400}#xtc-bp th,#xtc-bp td{padding-left:7px;padding-right:7px}#xtc-bp td{padding-top:12px;padding-bottom:12px}#xtc-bp .u p.tg{max-width:250px}
 #xtc-bp .lv{font:700 11px Arial;color:#a8703a;background:#fbf0e4;border-radius:3px;padding:1px 5px;margin:0 0 0 6px}#xtc-bp .u p.ct{max-width:240px}#xtc-bp .u p.tg{min-width:0;width:max-content;max-width:270px}#xtc-bp i{background:rgba(25,102,255,.08);color:#1966ff;margin-right:4px}#xtc-bp i.no{background:rgba(0,0,0,.05);color:rgba(0,0,0,.55)}#xtc-bp button.rd{border-color:#1966ff;color:#1966ff;padding:2px 12px;font-size:13px}#xtc-bp .ops .lk{display:inline-block;line-height:24px;margin-right:8px}#xtc-bp .end{padding:14px;text-align:center;color:rgba(0,0,0,.45);font-size:13px}#xtc-bp .bar{margin-bottom:8px}
@@ -874,7 +892,7 @@
       const thB = (re, t) => { const h = headOf(re), a = dirOf(h); return h ? `<button data-o="${wE(txt(h))}" class="${a ? 'on' : ''}" title="全站排序，和平台原列表同步；依次为从高到低、从低到高、取消">${t}<s>${a === 'ascending' ? '↑' : a ? '↓' : '↕'}</s></button>` : t; };
       const thL = L => { const x = L.filter(y => headOf(y[0])); return x.length ? `<div class="t2">${x.map(y => thB(...y)).join('')}</div>` : ''; };
       const FL = [['all', '全部'], ['tel', '有联系方式'], ['hi', '回复率高'], ['fav', '★ 我的收藏']];
-      const view = () => { let L = (flt === 'fav' ? Object.values(fav) : list).filter(r => !blk[r.id]); if (hide0) L = L.filter(r => !zero(r) && (+r.vn > 0 || r.vs[0] !== 1)); if (natOnly) L = L.filter(isNat); return flt === 'tel' ? L.filter(r => r.tel) : flt === 'hi' ? L.filter(r => r.hi) : L; };
+      const view = () => { let L = (flt === 'fav' ? Object.values(fav) : list).filter(r => !blk[r.id]); if (hide0) L = L.filter(r => !zero(r) && (+r.vn > 0 || r.vs[0] !== 1)); return flt === 'tel' ? L.filter(r => r.tel) : flt === 'hi' ? L.filter(r => r.hi) : L; };
       const host = () => /\/servicehall\/daren-square/.test(location.pathname) && document.querySelector('.select_peoples_table') ? document : null;
       const openRow = id => { const r = who(id); if (r.u) PW.open(`/dashboard/servicehall/daren-profile?uid=${encodeURIComponent(r.u)}&enter_from=1&scene=1&author_type=1`); else tip('这位没有详情页地址，读不到'); };
       const offBtn = (id, re) => {   // 替用户点官方那一行的按钮；这一行不在官方表格里（收藏、上次的名单）就打开详情页
@@ -1027,7 +1045,7 @@
         else if (b && b.dataset.a === 'blk') return blkPanel(b);
         else if (b && b.classList.contains('rd')) { const x = again1(id); if (x) { wcss(); tip(x); } }
         else if (t.dataset && t.dataset.c === 'zero') { hide0 = t.checked; wS(KZ, hide0 ? 1 : 0); }
-        else if (t.dataset && t.dataset.c === 'nat') { natOnly = t.checked; wS(KN, natOnly ? 1 : 0); }
+        else if (t.dataset && t.dataset.c === 'nat') { setNat(t.checked); return; }
         else if (tr && t.classList.contains('big')) return bigEdit(t, id);
         else if (tr && t.classList.contains('sr')) favTog(id);
         else if (tr && t.dataset.k === 'talk') return offBtn(id, /^在线沟通$/);
@@ -1047,7 +1065,7 @@
         const stop = stopMsg(), hold = wJ(KE, '') || paused(), n = queue.length, V = view(), lost = keep && !back && natSig !== keep.sig;
         const st = err ? '平台返回：' + err : stop ? stop : cur ? `正在读取「${cur.n}」${n ? `，还有 ${n} 位排队` : ''}` : n ? `${paused() ? '已暂停，' : ''}${n} 位排队` : busy ? '正在加载名单…' : '';
         const h = off ? `<div class="bar"><button class="pri" data-a="off">切到商家视角</button></div>`
-          : `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}<label title="近30天视频没有结算的都隐藏，没发视频又看不到成交的也隐藏；没发新视频但老视频还在出单的、发了视频但没授权展示成交的不隐藏"><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天 0 视频 / 0 结算</label><label title="只留官方标了「非投放流量占比高」的达人：近30天视频自然流量超过 80%。没标的也会隐藏，其中有些只是没到 80%"><input type="checkbox" data-c="nat" ${natOnly ? 'checked' : ''}> 隐藏投流</label><span class="st">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${st ? wE(st) + ' · ' : ''}今日已读 ${used()}/${WX_DAY}</span>${n || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}${keep ? `<button data-a="swap" title="${lost ? '平台刷新后会清空筛选条件，这里保留的是刷新前那批人' : '保留的是刷新前那批人'}，点这里换成平台现在给的">刷新前的名单（${ago(at)}）· 换一批</button>` : ''}<button data-a="csv">导出 CSV</button><button data-a="off">切回平台原列表</button></div>`
+          : `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}<label title="近30天视频没有结算的都隐藏，没发视频又看不到成交的也隐藏；没发新视频但老视频还在出单的、发了视频但没授权展示成交的不隐藏"><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天 0 视频 / 0 结算</label><label title="替你点官方筛选「视频非推广流量占比」的 60%-90% 和 90%以上，由平台在全站里筛；取消勾选会一起取消"><input type="checkbox" data-c="nat" ${natBusy ? 'disabled' : ''} ${(natBusy ? natBusy > 0 : natOn(lsig)) ? 'checked' : ''}> 隐藏投流${natBusy ? '（正在筛选…）' : ''}</label><span class="st">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${st ? wE(st) + ' · ' : ''}今日已读 ${used()}/${WX_DAY}</span>${n || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}${keep ? `<button data-a="swap" title="${lost ? '平台刷新后会清空筛选条件，这里保留的是刷新前那批人' : '保留的是刷新前那批人'}，点这里换成平台现在给的">刷新前的名单（${ago(at)}）· 换一批</button>` : ''}<button data-a="csv">导出 CSV</button><button data-a="off">切回平台原列表</button></div>`
           + `<div class="scr"><table><tr><th>带货者${thL([[/^粉丝/, '粉丝数']])}</th><th>${thB(/^视频结算总额/, '近30天视频结算')}${thL([[/^视频GPM/, 'GPM']])}</th><th title="达人近30天大概到手多少佣金：官方全渠道结算额 × 估的佣金比例，再扣平台抽的 10%。佣金比例按类目估，不是官方数据；没扣机构分成、投流和拍摄成本">Ai预估利润</th><th>${thB(/^单视频结算额/, '单条视频结算')}</th><th>${thB(/^视频观看次数/, '近30天播放')}</th><th>${thB(/^视频数/, '视频数')}</th><th title="点「读取」后显示；成交含还没结算的订单">最新24条有成交</th><th>其他渠道结算${thL([[/^直播结算总额/, '直播'], [/^橱窗结算总额/, '橱窗'], [/^图文结算总额/, '图文']])}</th><th>操作</th></tr>${V.map(line).join('') || '<tr><td colspan="9" class="w">没有符合的带货者</td></tr>'}</table></div><div class="end" id="xtc-bp-end">${flt === 'fav' ? '' : lost ? '这是刷新前的名单。要看更多，请点「换一批」' : more ? '往下滑加载更多…' : `已显示全部 ${list.length} 位`}</div>`;
         if (h !== lastSig && !el.querySelector('.big.edit')) { lastSig = h; el.innerHTML = h; dim(); }
         const z = document.getElementById('xtc-bp-end'); if (z && !off && z.getBoundingClientRect().top < innerHeight + 700) loadMore();
@@ -1594,7 +1612,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.98';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.99';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
