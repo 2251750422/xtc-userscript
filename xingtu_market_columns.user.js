@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.99
+// @version      3.100
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -799,13 +799,13 @@
         if (natBusy) return; if (natOn(natSig) === on) { if (keep) swap(); return wxDraw(); }   // 显示的是刷新前的名单，平台那边已经是想要的状态
         natBusy = on ? 1 : -1; wxDraw(); let ok = false, hit = 0;
         try {
-          const shut = x => txt(x).replace(/\s+/g, ''), btn = () => { const t = [...document.querySelectorAll('.quick-filter *')].filter(x => !x.childElementCount && /^视频非推广流量占比/.test(shut(x))).pop(); return t && t.closest('button'); };
+          const shut = x => txt(x).replace(/\s+/g, ''), btn = () => { const t = [...document.querySelectorAll('.quick-filter *')].filter(x => !x.childElementCount && shut(x) === '视频非推广流量占比' && x.closest('button'))[0]; return t && t.closest('button'); };
           if (!btn()) { document.querySelectorAll('.quick-filter-button-enums-btn').forEach(b => /展开/.test(shut(b)) && b.click()); await nap(800); }
           const b = btn(), open = () => [...document.querySelectorAll('.aurora-select-dropdown')].filter(e => e.offsetParent && !/hidden/.test(e.className) && e.textContent.includes('90%以上')).pop();
           if (b) {
             if (!open()) { b.click(); for (let i = 0; i < 15 && !open(); i++) await nap(200); }
             for (const r of RATE) { const d = open(), it = d && [...d.querySelectorAll('[class*=option]')].filter(e => txt(e) === r).pop(); if (!it) continue; const box = it.closest('[aria-selected],.aurora-select-item-option,[class*=option-selected]') || it; if ((/selected/.test(box.className) || box.getAttribute('aria-selected') === 'true') !== on) { it.click(); hit = 1; await nap(900); } }
-            ['mousedown', 'mouseup', 'click'].forEach(k => document.body.dispatchEvent(new MouseEvent(k, { bubbles: true }))); await nap(300); if (open()) b.click();
+            ['mousedown', 'mouseup', 'click'].forEach(k => document.body.dispatchEvent(new MouseEvent(k, { bubbles: true }))); for (let i = 0; i < 10 && open(); i++) await nap(200); if (open()) b.click();
             for (let i = 0; hit && i < 40 && !(natOn(natSig) === on && !busy); i++) await nap(200);
             ok = natOn(natSig) === on;
           }
@@ -1612,7 +1612,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.99';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.100';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
