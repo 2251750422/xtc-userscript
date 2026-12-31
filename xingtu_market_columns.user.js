@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.95
+// @version      3.96
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -593,6 +593,448 @@
   // 表格保留左侧达人信息列、数据列左右滑；顺手关掉「建议用 PC 访问」弹窗。样式按 html.xtc-by 作用域，离开达人广场即撤掉
   if (/(^|\.)buyin\.jinritemai\.com$/.test(location.hostname)) {
     const mob = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
+    // ---------- v3.96 抖音·百应 达人广场：商家视角（电脑版）----------
+    // 本段由 tools/xingtu/byshop/build.py 生成：读取队列、额度、右键菜单、收藏标签、弹窗框架、备份、样式都取自微信版源码 wxshop/wx.js 的「共用」段，改那边两个平台一起更新；这里只写百应自己的部分
+    // 列表只旁听页面自己的 search_feed_author，不另发请求。逐条视频点了「读取」才读：隐藏小窗打开这位的官方详情页，由页面自己请求；每天最多 WX_DAY 位、间隔 12 秒，平台一报错立即停
+    // 官方只给成交区间，这里原样显示区间，不折算、不求均值
+    if (!mob) {
+      const wName = String(PW.name || ''), WORKER = wName.startsWith('xtc-bp-worker|');
+      if (!WORKER && PW.top !== PW) return;
+      const WX_DAY = 20, WX_GAP = 12000, WX_TTL = 6048e5, WX_KEEP = 1500, WX_REST = 20, WX_LINE = 60;
+      const wJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+      const wS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+      const wE = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      // 旁听 XHR / fetch：只读响应，不改请求。on(网址, 请求参数) 在发出时调用，返回的函数在收到结果时调用
+      const hook = (want, on) => {
+        const X = PW.XMLHttpRequest.prototype, o = X.open, s = X.send, F = PW.fetch, arg = (u, b) => { let q = {}; try { q = Object.fromEntries(new URL(u, location.href).searchParams); } catch (e) {} try { if (typeof b === 'string') Object.assign(q, JSON.parse(b)); } catch (e) {} return q; };
+        X.open = function (m, u) { this.__xtu = String(u); return o.apply(this, arguments); };
+        X.send = function (b) {
+          const u = this.__xtu || '';
+          if (want.test(u)) { const f = on(u, arg(u, b)); if (f) this.addEventListener('loadend', () => { let j = null; try { j = typeof this.response === 'object' && this.response ? this.response : JSON.parse(this.responseText); } catch (e) {} f(j); }); }
+          return s.apply(this, arguments);
+        };
+        PW.fetch = function (r, i) {
+          const p = F.apply(this, arguments), u = String(r && r.url || r);
+          if (want.test(u)) { const f = on(u, arg(u, i && i.body)); if (f) p.then(x => x.clone().json()).then(f, () => f(null)); }
+          return p;
+        };
+      };
+      const txt = e => (e.textContent || '').trim();
+      // 标签页切到后台后，浏览器会把 setTimeout 压到最慢 1 分钟一次；Worker 里的计时不受影响。两边同时计时，谁先到算谁的
+      const tq = {}; let tn = 0, tw = null; const tHit = id => { const f = tq[id]; if (f) { delete tq[id]; f(); } };
+      try { const u = URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'])); tw = new PW.Worker(u); tw.onmessage = e => tHit(e.data); tw.onerror = () => { tw = null; }; } catch (e) {}
+      const tSet = (f, ms) => { const id = ++tn; tq[id] = f; setTimeout(() => tHit(id), ms); if (tw) tw.postMessage([id, ms]); return id; }, tClr = id => { delete tq[id]; };
+      const nap = ms => new Promise(r => tSet(r, ms));
+      // ---- 达人详情页：打开时页面自己会请求这三份（逐条视频、资料、粉丝画像），原样收下 ----
+      const PROF = /homePage\/(author\/profile|overview\/(history_content|fans_portrait))/;
+      const gather = () => {
+        const g = { vids: {}, ext: {}, id: '', seen: 0, prof: 0, port: 0, bad: '' };
+        g.on = (u, q) => j => {
+          const h = /history_content/.test(u);
+          if (h && (+q.content_type !== 3 || +q.sort_type !== 1 || (q.date_type && q.date_type !== '30d') || String(q.is_only_ecom) === 'true')) return;
+          if (!j || j.code !== 0) { if (j && (h || j.code === 11001)) { g.bad = j.msg || '异常 ' + j.code; g.seen++; } else if (/profile/.test(u)) g.prof = 1; else if (/portrait/.test(u)) g.port = 1; return; }
+          const d = j.data || {};
+          if (h) {
+            for (const c of d.content_list || []) {
+              const p = (c.related_product_list || {}).list || [], t = Date.parse(c.date_create + 'T00:00:00+08:00') / 1000 || 0, k = Number(BigInt(c.item_id || 0) >> 32n);
+              g.vids[c.item_id] = [+c.sales_low || 0, +String((p[0] || {}).real_price_string || '').replace(/,/g, '') || 0, '', (p[0] || {}).title || '', String(c.title || '').slice(0, 90), t + Math.max(0, Math.min(86399, k - t)), String(c.item_id), +c.like_sum || 0, +c.comment_sum || 0, +c.reshare_sum || 0, (p[0] || {}).img || '', +c.sales_high || 0, +c.sales_low_settle || 0, +c.viewer || 0, +c.duration || 0, +c.sales_high_settle || 0, p.length, +c.sale_status || 0];   // 前 11 项的位置和微信版一样；第 6 项里的时分只用来给同一天的视频排先后，不显示
+            }
+            g.seen++;
+          } else if (/profile/.test(u)) {
+            g.prof = 1; g.id = String(d.account_douyin || ''); const b = d.binding_shop_info || {};
+            Object.assign(g.ext, { ag: d.agency || '', co: b.company_name || '', nt: String(d.introduction || '').slice(0, 200), hp: /^https:\/\/www\.douyin\.com\//.test(d.web_homepage_url) ? d.web_homepage_url : '' });
+          } else {
+            g.port = 1; const pc = x => Math.round((+x || 0) * 100), one = k => d[k] && d[k].desc ? [[String(d[k].desc).replace(/^.*?：/, ''), pc(d[k].ratio)]] : [], top = k => ((d[k] || {}).details || []).filter(x => x.name !== '其他').sort((a, b) => b.ratio - a.ratio)[0], b = top('buying_preference'), c = top('consumption_level');
+            g.ext.f = [...one('gender'), ...one('age'), ...one('city'), ...one('crowd'), ...(b ? [['爱买 ' + b.name, pc(b.ratio)]] : []), ...(c ? [['客单价 ' + c.name + '元', pc(c.ratio)]] : [])];
+          }
+        };
+        return g;
+      };
+      if (WORKER) {   // 隐藏小窗：收完交回外层
+        const g = gather(), id = wName.slice(14); hook(PROF, g.on);
+        (async () => {
+          const wait = async (f, ms) => { for (const t = Date.now(); Date.now() - t < ms;) { if (f()) return true; await nap(200); } return false; };
+          const err = await wait(() => g.seen, 40000) ? '' : 'noresp'; if (!err && !g.bad) await wait(() => g.prof && g.port, 5000), await nap(800);
+          PW.parent.postMessage({ xtcBp: 1, id, vids: Object.values(g.vids), ext: g.ext, total: Object.keys(g.vids).length, bad: g.bad, err }, location.origin);
+        })();
+        return;
+      }
+
+      const K = 'xtcols_bp_v1', KF = 'xtcols_bp_fav', KD = 'xtcols_bp_day', KM = 'xtcols_bp_off', KP = 'xtcols_bp_pause', KV = 'xtcols_bp_vids', KB = 'xtcols_bp_block', KL = 'xtcols_bp_big', KZ = 'xtcols_bp_hide0', KS = 'xtcols_bp_last', KQ = 'xtcols_bp_line', KE = 'xtcols_bp_stop', KW = 'xtcols_bp_front', KG = 'xtcols_bp_gh', KO = 'xtcols_bp_others', ME = Math.random().toString(36).slice(2);
+      let data = wJ(K, {}), fav = wJ(KF, {}), vids = {}, blk = wJ(KB, {}), big = wJ(KL, {}), hide0 = wJ(KZ, 0) === 1, list = [], mode = 0, flt = 'all', queue = [], cur = null, frame = null, timer = 0, guard = 0, asking = false, free = null, lastSig = '';
+      const vdb = new Promise(ok => { try { const q = indexedDB.open(KV, 1); q.onupgradeneeded = () => q.result.createObjectStore('v'); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); } catch (e) { ok(null); } });
+      const vPut = id => vdb.then(b => { try { b.transaction('v', 'readwrite').objectStore('v').put(vids[id], id); } catch (e) {} });
+      vdb.then(b => {
+        if (!b) return; const t = b.transaction('v', 'readwrite'), o = t.objectStore('v');
+        for (const [k, v] of Object.entries(vids)) o.put(v, k);   // 旧版存在 localStorage 的搬过来，搬成了才删旧的
+        o.openCursor().onsuccess = e => { const c = e.target.result; if (!c) return; if (Date.now() - c.value.t > 2592e6) c.delete(); else if (!vids[c.key]) vids[c.key] = c.value; c.continue(); };
+        t.oncomplete = () => { localStorage.removeItem(KV); tClr(timer); timer = tSet(next, 1500); };   // 明细到齐了才知道谁缺商品图
+      });
+      const today = () => new Date(Date.now() + 288e5).toISOString().slice(0, 10);   // 北京时间
+      const own = () => { const d = wJ(KD, {}); return d.d === today() ? d.n : 0; }, othS = k => localStorage.getItem(KG) ? wJ(KO, []).reduce((a, q) => a + (q.d === today() ? Math.max(+q[k] || 0, +q.n || 0) : 0), 0) : 0;
+      const used = () => own() + othS('n'), othR = () => othS('r');   // 今日已读＝几台电脑合计
+      const med = a => { const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return !b.length ? 0 : b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+      const d30 = () => -1, grant = async () => true, ahead = () => false, noImg = () => false, pics = () => [], need = () => false;   // 百应点了才读：没有自动排队、补图这些
+      const calc = v => { const s = v.filter(x => x[11] > 0), t = s.sort((a, b) => b[11] - a[11] || b[0] - a[0])[0]; return { t: Date.now(), n: v.length, so: s.length, lo: t ? t[0] : 0, hi: t ? t[11] : 0, au: v.some(x => x[17] === 1) ? 1 : 0 }; };   // so 有成交的条数；lo/hi 最高一条的官方区间
+      const save = () => {
+        sync();
+        const e = Object.entries(data); if (e.length > WX_KEEP) data = Object.fromEntries(e.sort((a, b) => b[1].t - a[1].t).slice(0, WX_KEEP));
+        if (!wS(K, data)) { data = Object.fromEntries(Object.entries(data).sort((a, b) => b[1].t - a[1].t).slice(0, 300)); wS(K, data); }
+      };
+      const m4 = s => s ? [+s.sale_status || 0, +s.sale_low || 0, +s.sale_high || 0, +s.sale_value || 0] : [2, 0, 0, 0];
+      const row = a => {
+        const b = a.author_base || {}, t = a.author_tag || {}, v = a.author_video || {}, s = a.sale_info || {}, why = (t.author_rec_reasons || []).map(r => r && r.reason).filter(Boolean);
+        return { id: String(b.aweme_id || b.uid), u: b.uid || '', n: b.nickname || '', img: b.avatar || '', im2: b.avatar_big || '', lv: +b.author_level || 0, fans: +b.fans_num || 0, city: b.city || '', cat: t.main_cate || [], tg: why.filter(x => x !== '潜力合作'), hi: why.includes('回复率高') ? 1 : 0, tel: why.includes('有联系方式') ? 1 : 0, dh: t.dark_horse ? 1 : 0, crm: (a.author_crm || {}).is_join ? 1 : 0,
+          vs: m4(s.video_total_sales_settle), lvs: m4(s.live_total_sales_settle), its: m4(s.image_text_total_sales_settle), wds: m4(s.window_total_sales_settle), one: [+v.video_sale_status_settle || 0, +v.video_sale_low_settle || 0, +v.video_sale_high_settle || 0, 0], gpm: [+v.gpm_status_settle || 0, +v.gpm_low_settle || 0, +v.gpm_high_settle || 0, 0], pl: +v.watching_times || 0, pm: +v.play_median || 0, vn: +v.all_video_num_30d || 0 };
+      };
+      const cn = r => r.n;
+      const hollow = r => { const d = data[r.id]; if (d && !d.no && !d.n && +r.vn > 0) { data[r.id] = Object.assign({}, d, { no: '没读到明细（官方返回空），1 小时后可重试' }); delete vids[r.id]; } };
+      const fresh = id => data[id] && Date.now() - data[id].t < (/^没读到/.test(data[id].no) ? 36e5 : WX_TTL);
+      const paused = () => wJ(KP, 0) === 1;
+      const stopMsg = () => wJ(KE, '') || (ahead() ? '北京时间过零点后自动继续读取' : '') || (used() >= WX_DAY ? `今天已读满 ${WX_DAY} 位，明天继续` : '');
+      // 翻过去但没读完的人：存本机排队，最近翻过的排前面；7 天没轮到就算了
+      const rest = () => wJ(KQ, []).filter(r => need(r) && Date.now() - r.at < 6048e5);
+      const setQ = L => {
+        if (!back) { const has = new Set(L.map(r => r.id)), a = queue.filter(r => need(r) && !has.has(r.id)).map(r => ({ id: r.id, u: r.u, n: r.n, gmv: r.gmv, cnt: r.cnt, at: Date.now() })); if (a.length) { a.forEach(r => has.add(r.id)); wS(KQ, [...a, ...rest().filter(r => !has.has(r.id))].slice(0, WX_LINE)); } }
+        queue = L;
+      };
+      const sync = () => { const o = wJ(K, {}), got = []; for (const id in o) if (!data[id] || o[id].t > data[id].t) { data[id] = o[id]; got.push(id); } return got; };   // 收下别的标签页读到的
+      const trim = () => { while (queue.length && (queue[0].pic ? !noImg(queue[0].id) : fresh(queue[0].id) && !queue[0].force)) queue.shift(); return queue.length; };
+      const can = () => !back && !cur && !stopMsg() && !paused() && localStorage.getItem(KM) !== '1' && !!(trim() || used() < WX_REST && (rest().length || pics().length));
+      const next = () => {
+        tClr(timer);
+        if (cur || asking || back) return;
+        if (!can()) { if (used() >= WX_REST || ahead()) timer = tSet(next, ahead() ? 6e4 : 6e5); return; }   // 额度用完：过了零点自己接着读
+        asking = true; if (!document.hidden && queue.length) wS(KW, [ME, Date.now()]);
+        navigator.locks.request('xtcols_bp_read', async () => {   // 排队拿锁：开几个标签页，同一时间也只有一位在读
+          asking = false; sync(); if (!can()) return wxDraw();
+          const w = wJ(KW, []), front = w[0] && w[0] !== ME && Date.now() - w[1] < 9e4;
+          if (document.hidden && front) { timer = tSet(next, 15000); return; }   // 用户正看着另一个标签页，那一页还没读完：让它先读
+          if (!document.hidden && queue.length) wS(KW, [ME, Date.now()]); else if (w[0] === ME) localStorage.removeItem(KW);
+          if (!await grant()) { wxDraw(); if (!stopMsg()) timer = tSet(next, 6e4); return; } if (!can()) return wxDraw();
+          start(queue.length ? queue.shift() : rest()[0] || Object.assign({}, pics()[0], { pic: 1 }));
+          return new Promise(r => { free = r; });
+        }).catch(() => { asking = false; });
+      };
+      const start = r => {
+        cur = r; wS(KD, { d: today(), n: own() + 1 });
+        if (frame) frame.remove();
+        frame = document.createElement('iframe'); frame.name = 'xtc-bp-worker|' + cur.id; frame.tabIndex = -1; frame.setAttribute('aria-hidden', 'true');
+        frame.style.cssText = 'position:fixed;left:-3000px;top:0;width:1400px;height:900px;border:0;visibility:visible;pointer-events:none';
+        frame.src = `/dashboard/servicehall/daren-profile?uid=${encodeURIComponent(cur.u)}&enter_from=1&scene=1&author_type=1`;
+        document.body.appendChild(frame); wxDraw();
+        guard = tSet(() => finish({ id: r.id, err: 'timeout' }), 240000);
+      };
+      let failRun = 0;
+      const finish = m => {
+        if (!cur || m.id !== cur.id) return;
+        tClr(guard); if (frame) { frame.remove(); frame = null; }
+        const r0 = cur, id = cur.id, un = free; cur = free = null; tSet(un, WX_GAP);   // 隔 12 秒才放锁，别的标签页也得等
+        { const q = wJ(KQ, []), l = q.filter(x => x.id !== id); if (l.length < q.length) wS(KQ, l); }
+        if (m.bad && !/未绑定/.test(m.bad)) wS(KE, '百应提示：' + m.bad + '，已停止读取');
+        else if (r0.pic && vids[id] && (m.bad || m.err || !m.vids.length)) { vids[id].im = 2; if (!m.bad && ++failRun >= 3) wS(KE, '连续 3 位没读到，已停止'); }   // 补图没读成：原来的成交数据照留
+        else if (m.bad) data[id] = Object.assign({ t: Date.now(), no: '没有视频明细' }, m.ext || {}, { qn: d30((m.ext || {}).q) });
+        else if (m.err) { data[id] = { t: Date.now(), no: '没读到，1 小时后可重试' }; if (++failRun >= 3) wS(KE, '连续 3 位没读到，已停止'); }
+        else { failRun = 0; data[id] = Object.assign(calc(m.vids, m.total), m.ext || {}); data[id].qn = d30(data[id].q);
+          vids[id] = { t: Date.now(), im: 2, v: [...m.vids].sort((a, b) => b[5] - a[5]).slice(0, 24).reverse() };   // 最新 24 条，旧→新
+          if (fav[id]) { fav[id].d = data[id]; wS(KF, fav); } }
+        hollow(r0); if (vids[id]) vPut(id); save(); wxDraw(); if (pop.id === id) { popFill(); const h = pop.el && pop.el.querySelector('.xb:hover'); if (h) h.onmouseenter(); } next();
+      };
+      PW.addEventListener('message', e => { if (e.origin === location.origin && e.data && e.data.xtcBp && frame && e.source === frame.contentWindow) finish(e.data); });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) next(); });
+      PW.addEventListener('storage', e => {   // 别的标签页改了什么，这边跟着更新，免得互相盖掉
+        if (e.key === KF) fav = wJ(KF, {}); else if (e.key === KB) blk = wJ(KB, {}); else if (e.key === KL) big = wJ(KL, {});
+        else if (e.key === K) { const g = sync(); if (g.length) tSet(() => vdb.then(b => { if (b) for (const id of g) b.transaction('v').objectStore('v').get(id).onsuccess = x => { if (x.target.result) vids[id] = x.target.result; }; }), 800); }
+        else if (e.key === KP || e.key === KE || e.key === KM) { failRun = 0; next(); }
+      });
+      // 用户自己点开详情页时，页面请求的数据也收下（同样算一次今日已读）
+      {
+        let g = null, path = '', tm = 0;
+        const put = () => {
+          const x = g; if (!x) return; if (x.bad) { wS(KE, '百应提示：' + x.bad + '，已停止读取'); return; } if (!x.seen || !x.id) return;
+          const v = Object.values(x.vids), old = vids[x.id]; if (!v.length) return;
+          sync(); if (!x.cnt) { x.cnt = 1; wS(KD, { d: today(), n: own() + 1 }); }
+          data[x.id] = Object.assign(calc([...v]), x.ext); vids[x.id] = { t: Date.now(), im: 2, v: v.sort((a, b) => b[5] - a[5]).slice(0, 24).reverse() };
+          if (fav[x.id]) { fav[x.id].d = data[x.id]; wS(KF, fav); } vPut(x.id); save();
+        };
+        hook(/search_feed_author|homePage\/(author\/profile|overview\/(history_content|fans_portrait))/, (u, q) => {
+          if (/search_feed_author/.test(u)) return feed(q);
+          if (!/daren-profile/.test(location.pathname)) return null;
+          if (path !== location.search) { path = location.search; g = gather(); }
+          const me = g, f = me.on(u, q); return j => { f(j); if (me !== g) return; clearTimeout(tm); tm = setTimeout(put, 2500); };
+        });
+      }
+
+      // ---- 列表：跟着页面自己的请求走。第 1 页是新名单，后面的页往下接；换了条件之后才到的旧结果丢掉 ----
+      let gen = 0, busy = 0, more = false, err = '', nat = 0, natSig = '', lsig = '', lastQ = {}, keep = null, back = true, at = 0, lastS = '', lmAt = 0, auto = 0;
+      const sigOf = q => JSON.stringify(Object.keys(q).filter(k => !/^(page|refresh|search_id|page_size|size|ewid)$/.test(k) && !/token|bogus|^_|verify|^fp$|^msToken$/i.test(k)).sort().map(k => [k, q[k]]));
+      const add = L => { const by = new Map(list.map(r => [r.id, r])); for (const r of L) { const o = by.get(r.id); if (o) { o.u = r.u; o.img = r.img; } else { by.set(r.id, r); list.push(r); } } };
+      function feed(q) {
+        const first = (+q.page || 1) === 1 || q.refresh === true || q.refresh === 'true'; if (first) gen++; const g = gen; busy = Date.now();
+        return j => {
+          if (g !== gen) return; busy = 0;
+          if (!j || j.code !== 0 || !j.data) { err = (j && (j.msg || j.message)) || '没有返回数据'; if (first) nat++; wxDraw(); return; }
+          err = ''; more = !!j.data.has_more; const L = (j.data.list || []).map(row), sig = sigOf(q), ty = +q.type || 1;
+          if (first) {
+            natSig = sig; lastQ = { type: ty }; nat++;
+            if (keep && (back || sig === keep.sig)) { const has = new Set(list.map(r => r.id)); add(L.filter(r => has.has(r.id))); return wxDraw(); }   // 刷新网页后条件没变：继续显示上次那批
+            keep = null; list = []; add(L); at = Date.now(); lsig = sig; mode = ty; if (flt === 'fav') flt = 'all';
+          } else if (!keep || sig === keep.sig) add(L);
+          setTimeout(wxDraw, 30);
+        };
+      }
+      const swap = () => { const c = keep; keep = null; list = []; const t = tabEl(c && c.type === 1 ? 1 : 3), o = tabEl(c && c.type === 1 ? 3 : 1); if (o && t) { o.click(); setTimeout(() => t.click(), 1500); } };
+      const TABS = { 1: '全部达人', 2: '直播达人', 3: '视频达人', 4: '图文达人', 5: '橱窗达人' };
+      const tabEl = k => { const h = host(); if (!h) return null; return [...document.querySelectorAll('.auxo-segmented-item,.aurora-segmented-item,[role=tab],[class*=segment] *,[class*=tab] *,label,span,div')].filter(e => !e.childElementCount && txt(e) === TABS[k] && !e.closest('#xtc-bp')).pop() || null; };
+      const heads = () => [...document.querySelectorAll('.select_peoples_table .aurora-table-thead th.aurora-table-column-has-sorters')];
+      const headOf = re => heads().find(e => re.test(txt(e))), dirOf = h => h ? h.getAttribute('aria-sort') || '' : '';
+      const sorted = () => { const h = heads().find(dirOf); return h ? [txt(h), dirOf(h)] : ['', '']; };
+      const loadMore = () => {   // 替官方表格滚到底，由官方自己请求下一页
+        if (!more || back || err || auto > 2 || busy && Date.now() - busy < 8000 || flt === 'fav' || keep && natSig !== keep.sig) return;
+        const b = document.querySelector('.select_peoples_table .aurora-table-body'); if (!b) return;
+        auto++; busy = lmAt = Date.now(); b.scrollTop = 0; b.scrollTop = b.scrollHeight; b.dispatchEvent(new Event('scroll'));
+      };
+      {   // 官方每翻一页会把页面滚回表格顶部：替它翻页后 5 秒内拦掉
+        const EP = PW.Element.prototype;
+        for (const f of ['scrollTo', 'scroll']) { const o = EP[f]; EP[f] = function () { if (this.id === 'portal' && Date.now() - lmAt < 5000 && document.documentElement.classList.contains('xb-on')) return; return o.apply(this, arguments); }; }
+        ['wheel', 'keydown', 'pointerdown', 'touchmove'].forEach(k => document.addEventListener(k, () => { auto = 0; }, { capture: true, passive: true }));   // 筛选后剩几行时别自己一直翻页：用户没动作最多连翻 3 页
+        document.addEventListener('scroll', () => { const e = document.getElementById('xtc-bp-end'); if (e && e.getBoundingClientRect().top < innerHeight + 700) loadMore(); }, { capture: true, passive: true });
+      }
+
+      // ---- 刷新网页后保持原样：页签、排序、筛选条件的指纹和这批人都存到本机。页签和排序替用户点回去；官方的筛选条件刷新后会清空，这时保留上次那批人并注明 ----
+      const lastGet = () => { let o = null; try { o = JSON.parse(sessionStorage.getItem(KS)); } catch (e) {} return o || wJ(KS, null); };
+      const lastPut = () => {
+        if (back || !lsig || !list.length || !host()) return; const o = { type: mode, ord: keep ? keep.ord : sorted(), sig: lsig, at, flt, list: list.slice(0, 200) }, x = JSON.stringify(o); if (x === lastS) return; lastS = x;
+        try { sessionStorage.setItem(KS, x); localStorage.setItem(KS, x); } catch (e) {}
+      };
+      const restore = async () => {
+        const until = async (f, ms) => { for (const t = Date.now(); Date.now() - t < ms;) { if (give) return null; const x = f(); if (x) return x; await nap(200); } return null; };
+        let give = false; const yieldTo = e => { if (e.isTrusted && !(e.type === 'keydown' && /^(F5|Control|Shift|Alt|Meta)$/.test(e.key))) give = true; };
+        const o = lastGet(); if (!o || !o.list || !o.list.length || Date.now() - o.at > WX_TTL) { back = false; return; }
+        for (;;) { if (host() || nat) break; await nap(300); }
+        ['pointerdown', 'keydown'].forEach(k => PW.addEventListener(k, yieldTo, true));
+        keep = o; list = o.list; at = o.at; lsig = o.sig; mode = o.type; flt = o.flt || 'all'; wxDraw();
+        const act = async f => { const n = nat; await nap(500); if (give) return false; f(); return !!await until(() => nat > n && !busy, 12000); };
+        if (await until(() => nat && host(), 20000)) {
+          let ok = true;
+          if (o.type !== lastQ.type) { const t = tabEl(o.type); ok = !!t && await act(() => t.click()); }
+          if (ok && o.ord && o.ord[0]) for (let i = 0; i < 3 && !give; i++) { const h = heads().find(x => txt(x) === o.ord[0]); if (!h || dirOf(h) === o.ord[1] || !await act(() => h.click())) break; }
+        }
+        ['pointerdown', 'keydown'].forEach(k => PW.removeEventListener(k, yieldTo, true)); back = false; wxDraw();
+      };
+      setTimeout(restore, 0); setInterval(lastPut, 1000);
+
+      const W1 = x => x >= 1e8 ? (x / 1e8).toFixed(2) + '亿' : x >= 1e4 ? (x / 1e4).toFixed(1) + '万' : Math.round(x).toLocaleString('en-US');
+      const CSS = `#xtc-bp{font-size:14px;color:rgba(0,0,0,.9);margin-bottom:8px}#xtc-bp *{box-sizing:border-box}
+  #xtc-bp .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 12px}
+  #xtc-bp button{font:inherit;font-size:14px;border:1px solid rgba(0,0,0,.12);background:#fff;color:rgba(0,0,0,.9);border-radius:8px;padding:5px 14px;cursor:pointer}
+  #xtc-bp button:hover{background:rgba(0,0,0,.03)}#xtc-bp button.pri{background:#1966ff;border-color:#1966ff;color:#fff;font-weight:500}#xtc-bp button.pri:hover{background:#0f55e0}
+  #xtc-bp button[data-f]{border:0;border-radius:0;background:none;padding:6px 0;margin-right:20px;color:rgba(0,0,0,.55);border-bottom:2px solid transparent}#xtc-bp button[data-f]:hover{color:rgba(0,0,0,.9)}#xtc-bp button[data-f].on{color:rgba(0,0,0,.9);font-weight:500;border-bottom-color:rgba(0,0,0,.9)}
+  #xtc-bp button[data-o]{border:0;border-radius:4px;background:none;padding:0 4px;line-height:inherit;vertical-align:baseline;margin-left:-4px;color:rgba(0,0,0,.55);white-space:nowrap}#xtc-bp button[data-o] s{text-decoration:none;margin-left:2px;color:rgba(0,0,0,.3)}#xtc-bp button[data-o]:hover{background:rgba(0,0,0,.05);color:rgba(0,0,0,.9)}#xtc-bp button[data-o].on,#xtc-bp button[data-o].on s{color:#1966ff;font-weight:500}
+  #xtc-bp label{cursor:pointer;display:inline-flex;gap:6px;align-items:center}#xtc-bp input[type=checkbox]{accent-color:#1966ff;width:16px;height:16px;margin:0}#xtc-bp .upd{color:#1966ff}#xtc-bp .st{margin-left:auto;color:rgba(0,0,0,.55)}
+  #xtc-bp .scr{overflow-x:auto}#xtc-bp table{width:100%;border-collapse:collapse}#xtc-bp th{text-align:left;font-weight:400;color:rgba(0,0,0,.55);padding:12px 6px;white-space:nowrap;font-size:14px;border-bottom:1px solid rgba(0,0,0,.1)}
+  #xtc-bp td{padding:16px 6px;border-bottom:1px solid rgba(0,0,0,.1);vertical-align:middle;white-space:nowrap}#xtc-bp td b{font-weight:500}#xtc-bp td p{margin:4px 0 0;color:rgba(0,0,0,.55);font-size:12px}
+  #xtc-bp .u{position:relative;display:flex;gap:12px;align-items:center}#xtc-bp .u img{width:48px;height:48px;border-radius:50%;background:rgba(0,0,0,.05)}
+  #xtc-bp .nm{display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;font-weight:500;cursor:pointer;vertical-align:bottom}
+  #xtc-bp .sr{cursor:pointer;color:rgba(0,0,0,.3);margin-left:6px;font-size:16px}#xtc-bp .sr.on{color:#1966ff}
+  #xtc-bp i{font-style:normal;font-size:12px;padding:1px 6px;border-radius:4px;margin-right:5px;background:rgba(0,0,0,.05);color:rgba(0,0,0,.55)}#xtc-bp i.ok{background:rgba(25,102,255,.1);color:#1966ff}#xtc-bp i.bad{background:rgba(250,157,59,.12);color:#c87d2f}
+  #xtc-bp .m{font-size:16px}#xtc-bp tr[data-id]{transition:opacity .2s}#xtc-bp tr[data-id]:hover td{background:rgba(0,0,0,.02)}#xtc-bp tr.fav td{background:rgba(25,102,255,.05)}#xtc-bp tr.fav:hover td{background:rgba(25,102,255,.09)}#xtc-bp table.dim tr[data-id]:not(.cur){opacity:.3}#xtc-bp .nm:hover{color:#1966ff}
+  #xtc-bp .big{margin-left:auto;flex-shrink:0;display:inline-flex;align-items:center;min-width:64px;min-height:28px;padding:3px 10px;border-radius:4px;font-size:14px;cursor:pointer;border:1px dashed rgba(0,0,0,.15);color:rgba(0,0,0,.3);opacity:0;transition:opacity .15s}#xtc-bp .u p.tg{white-space:normal;min-width:200px;line-height:22px}#xtc-bp .tg i{white-space:nowrap;display:inline-block;line-height:18px}#xtc-bp th{vertical-align:top}#xtc-bp .t2{font-size:12px;margin-top:2px}#xtc-bp .t2 button{font-size:12px;padding:1px 4px}#xtc-bp .t2 button+button{margin-left:0}#xtc-bp td p.au{white-space:normal;min-width:72px}#xtc-bp .u p.ct{max-width:200px;overflow:hidden;text-overflow:ellipsis}#xtc-bp tr:hover .big,#xtc-bp .big.has,#xtc-bp .big.edit{opacity:1}#xtc-bp .big.has{border:0;color:#1966ff;background:rgba(25,102,255,.1);font-weight:500}#xtc-bp .big.edit{border:1px solid #1966ff;background:#fff;padding:0 6px}#xtc-bp .big input{border:0;outline:none;width:100px;font-size:14px;color:rgba(0,0,0,.9);background:transparent}#xtc-bp .pb{width:70px;height:4px;background:rgba(0,0,0,.05);border-radius:2px;margin-top:6px}#xtc-bp .pb u{display:block;height:4px;border-radius:2px}
+  #xtc-bp .s{display:flex;justify-content:space-between;gap:8px;width:180px;line-height:1.6}#xtc-bp .s span{flex:1}#xtc-bp i.co{background:rgba(25,102,255,.1);color:#1966ff}#xtc-bp i.pf{flex-shrink:0;align-self:center;margin:0;line-height:18px;background:rgba(25,102,255,.1);color:#1966ff}#xtc-bp .s span{overflow:hidden;text-overflow:ellipsis}#xtc-bp .s em{font-style:normal;color:rgba(0,0,0,.55)}#xtc-bp .w{color:rgba(0,0,0,.3)}#xtc-bp .lk{color:#1966ff;cursor:pointer}#xtc-bp td:first-child{width:1px}#xtc-bp .tg .big{min-width:0;min-height:0;height:20px;box-sizing:border-box;padding:0 6px;margin-right:5px;font-size:12px;line-height:18px;vertical-align:middle}#xtc-bp .u img{flex-shrink:0}#xtc-bp th .t2{white-space:normal}#xtc-bp th .t2 button{white-space:nowrap}#xtc-bp .tg .big:not(.edit){display:inline-block;height:auto;padding:0 5px;vertical-align:baseline}#xtc-bp .tg .big.has:not(.edit){padding:1px 6px}#xtc-bp .tg .big input{font-size:12px;height:16px}`;
+      // 数字写法和官方表格逐格对过：1,189.24万、¥1万-2.5万、只有下限写「以上」
+      const wan = (v, g) => (v / 1e4).toLocaleString('en-US', { maximumFractionDigits: 2, useGrouping: g }) + '万', num = (v, g = true) => (v = +v || 0) >= 1e8 ? (v / 1e8).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '亿' : v >= 1e4 ? wan(v, g) : v.toLocaleString('en-US');
+      const rng = (lo, hi) => !hi && lo ? `¥${num(lo, false)}以上` : `¥${num(lo, false)}-${num(hi, false)}`;
+      const amt = a => !a || a[0] === 2 ? '-' : a[0] === 1 ? '未授权' : a[3] ? '¥' + num(a[3]) : a[1] || a[2] ? rng(a[1], a[2]) : '¥0', amH = a => { const t = amt(a); return /^¥/.test(t) ? `<b>${t}</b>` : `<span class="w"${t === '未授权' ? ' title="达人没有授权平台展示成交数据"' : ''}>${t}</span>`; };
+      const zero = r => !r.vs || r.vs[0] === 2 || r.vs[0] === 0 && !r.vs[1] && !r.vs[2] && !r.vs[3];
+      const CSS2 = `.xb-on .select_peoples_table{position:absolute!important;left:-9999px!important;top:0!important;width:1200px!important;height:700px!important;overflow:hidden!important;visibility:hidden!important;pointer-events:none!important}
+#xtc-bp button{border-radius:6px}#xtc-bp button[data-f].on{color:#1966ff;border-bottom-color:#1966ff}#xtc-bp th{background:#f7f8fa;font-weight:500;color:rgba(0,0,0,.9);padding:12px 10px;font-size:13px}#xtc-bp th button[data-o]{color:rgba(0,0,0,.9);font-weight:500}#xtc-bp th .t2 button[data-o]{color:rgba(0,0,0,.55);font-weight:400}#xtc-bp td{padding:12px 10px}
+#xtc-bp .lv{font:700 11px Arial;color:#a8703a;background:#fbf0e4;border-radius:3px;padding:1px 5px;margin:0 0 0 6px}#xtc-bp .u p.ct{max-width:240px}#xtc-bp .u p.tg{min-width:0;width:max-content;max-width:270px}#xtc-bp i{background:rgba(25,102,255,.08);color:#1966ff;margin-right:4px}#xtc-bp i.no{background:rgba(0,0,0,.05);color:rgba(0,0,0,.55)}#xtc-bp button.rd{border-color:#1966ff;color:#1966ff;padding:2px 12px;font-size:13px}#xtc-bp .ops .lk{display:inline-block;line-height:24px;margin-right:12px}#xtc-bp .end{padding:14px;text-align:center;color:rgba(0,0,0,.45);font-size:13px}#xtc-bp .bar{margin-bottom:8px}`;
+      const bigH = id => `<span class="big${big[id] ? ' has' : ''}" title="${big[id] ? '点击修改' : '点击添加标签'}">${big[id] ? wE(big[id]) : '＋ 标签'}</span>`;
+      const line = r => {
+        const d = data[r.id] || r.d, has = d && !d.no, q = queue.some(x => x.id === r.id), st = cur && cur.id === r.id ? '正在读取…' : q ? '排队中…' : d && d.no && fresh(r.id) ? d.no : '';
+        const sold = st ? `<span class="w">${wE(st)}</span>` : has ? (d.n ? `<b>${d.so}</b> / ${d.n} 条<p>${d.so ? '最高一条 ' + rng(d.lo, d.hi) : d.au ? '未授权' : '都没有成交'}</p>${Date.now() - d.t > 864e5 ? `<p>${ago(d.t)}读取</p>` : ''}` : '<span class="w">没有视频</span>') : `<button class="rd" title="打开这位的官方详情页读一次，算 1 位今日额度">读取</button>`;
+        const oth = [['直播', r.lvs], ['橱窗', r.wds], ['图文', r.its]].filter(x => x[1] && x[1][0] !== 2 && (x[1][0] === 1 || x[1][1] || x[1][2] || x[1][3])), na = oth.length && oth.every(x => x[1][0] === 1);
+        const mcn = d && d.ag ? `<i title="官方详情页写的签约机构">${wE(d.ag)}</i>` : '';
+        return `<tr data-id="${wE(r.id)}"${fav[r.id] ? ' class="fav"' : ''}><td><div class="u"><img referrerpolicy="no-referrer" src="${wE(r.img)}" data-b="${wE(r.im2)}"><div><span class="nm" title="${wE(r.n + '\n抖音号：' + r.id + (d && d.co ? '\n关联企业：' + d.co : ''))}">${wE(r.n)}</span>${r.lv ? `<span class="lv">LV${r.lv}</span>` : ''}<span class="sr${fav[r.id] ? ' on' : ''}" title="收藏">${fav[r.id] ? '★' : '☆'}</span><p class="ct">${wE(['粉 ' + num(r.fans), r.cat.join('/'), r.city].filter(Boolean).join(' · '))}</p><p class="tg">${big[r.id] ? bigH(r.id) : ''}${mcn}${r.tg.map(x => `<i class="${/无回复|率低/.test(x) ? 'no' : ''}">${wE(x)}</i>`).join('')}${big[r.id] ? '' : bigH(r.id)}</p></div></div></td>`
+          + `<td>${amH(r.vs)}${r.gpm[0] === 0 && (r.gpm[1] || r.gpm[2]) ? `<p>GPM ${rng(r.gpm[1], r.gpm[2])}</p>` : ''}</td><td>${amH(r.one)}</td><td><b>${num(r.pl)}</b>${r.pm ? `<p>中位 ${num(r.pm)}</p>` : ''}</td><td>${num(r.vn)}</td><td>${sold}</td><td>${na ? '<span class="w">未授权</span>' : oth.length ? oth.map(x => `<p class="c">${x[0]} ${amt(x[1])}</p>`).join('') : '<span class="w">-</span>'}</td>`
+          + `<td class="ops"><span class="lk" data-k="open">详情</span><span class="lk" data-k="talk">在线沟通</span><br><span class="lk" data-k="join">${r.crm ? '已在达人库' : '加入达人库'}</span></td></tr>`;
+      };
+      // 表头：官方这个页签能排的列才能点，点了就是点官方自己的排序（全站），降 → 升 → 取消
+      const thB = (re, t) => { const h = headOf(re), a = dirOf(h); return h ? `<button data-o="${wE(txt(h))}" class="${a ? 'on' : ''}" title="全站排序，和平台原列表同步；依次为从高到低、从低到高、取消">${t}<s>${a === 'ascending' ? '↑' : a ? '↓' : '↕'}</s></button>` : t; };
+      const thL = L => { const x = L.filter(y => headOf(y[0])); return x.length ? `<div class="t2">${x.map(y => thB(...y)).join('')}</div>` : ''; };
+      const FL = [['all', '全部'], ['tel', '有联系方式'], ['hi', '回复率高'], ['fav', '★ 我的收藏']];
+      const view = () => { let L = (flt === 'fav' ? Object.values(fav) : list).filter(r => !blk[r.id]); if (hide0) L = L.filter(r => !zero(r)); return flt === 'tel' ? L.filter(r => r.tel) : flt === 'hi' ? L.filter(r => r.hi) : L; };
+      const host = () => /\/servicehall\/daren-square/.test(location.pathname) && document.querySelector('.select_peoples_table') ? document : null;
+      const openRow = id => { const r = who(id); if (r.u) PW.open(`/dashboard/servicehall/daren-profile?uid=${encodeURIComponent(r.u)}&enter_from=1&scene=1&author_type=1`); else tip('这位没有详情页地址，读不到'); };
+      const offBtn = (id, re) => {   // 替用户点官方那一行的按钮；这一行不在官方表格里（收藏、上次的名单）就打开详情页
+        const r = who(id), t = [...document.querySelectorAll('.select_peoples_table tbody tr')].filter(x => [...x.querySelectorAll('*')].some(e => !e.childElementCount && txt(e) === r.n)), b = t.length === 1 && [...t[0].querySelectorAll('button,a,span,div')].filter(e => !e.childElementCount && re.test(txt(e))).pop();
+        if (b) return b.click(); wcss(); tip('这位不在平台当前列表里，已打开详情页，在那里操作'); openRow(id);
+      };
+      let newVer = ''; setTimeout(async () => {   // 百应页面不许访问 GitHub，新版号由发布脚本写在本机备份服务里；别的电脑靠油猴自己更新
+        const c = typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version, o = c && await fetch(BK + 'latest').then(r => r.json()).catch(() => null);
+        if (o && o.v && +o.v.split('.')[1] > +c.split('.')[1]) newVer = o.v;
+      }, 3000);
+      const WX_UPD = 'https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js';
+      // 本机备份：收藏、我的标签、屏蔽名单每 3 分钟存一份；浏览器数据被清掉（alive 标记没了）时自动补回
+      const BK = 'http://localhost:17892/backup/by-', BKK = [KF, KL, KB], dev = localStorage.getItem('xtcols_bp_dev') || Math.random().toString(36).slice(2, 10); try { localStorage.setItem('xtcols_bp_dev', dev); } catch (e) {}
+      const bkGet = () => fetch(BK + 'ls').then(r => r.json()).catch(() => null), bkN = d => BKK.reduce((n, k) => n + Object.keys(JSON.parse((d || {})[k] || '{}')).length, 0); let bkLast = '', bkOk = false;
+      let bkD = 0; const bkData = async () => { if (!bkOk || Date.now() - bkD < 18e5 || !Object.keys(data).length) return; const o = await fetch(BK + 'data').then(r => r.json()).catch(() => null), m = Object.assign({}, (o && o.data) || {}); for (const [k, v] of Object.entries(data)) if (!m[k] || m[k].t < v.t) m[k] = v; if (await fetch(BK + 'data', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ts: Date.now(), dev, data: Object.fromEntries(Object.entries(m).sort((a, b) => b[1].t - a[1].t).slice(0, WX_KEEP * 2)) }) }).then(r => r.ok).catch(() => false)) bkD = Date.now(); };   // 已读到的成交数据每 30 分钟备份一次，和旧备份合并
+      const bkPut = async () => {
+        const d = {}; BKK.forEach(k => { const v = localStorage.getItem(k); if (v) d[k] = v; }); const s = JSON.stringify(d); if (!bkOk || s === bkLast) return;
+        const put = n => fetch(BK + n, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ts: Date.now(), dev, data: d }) }).then(r => r.ok).catch(() => false);
+        if (!await put('ls-' + dev)) return; bkLast = s; const o = await bkGet();
+        if (!o || !o.data || o.dev === dev || bkN(d) >= bkN(o.data)) await put('ls');   // 共用那份只有自己写的、或数据不比它少才更新
+      };
+      (async () => {
+        if (localStorage.getItem('xtcols_bp_alive') === null) {
+          const o = await bkGet(); if (o && o.data) { BKK.forEach(k => { if (o.data[k] && localStorage.getItem(k) === null) try { localStorage.setItem(k, o.data[k]); } catch (e) {} }); fav = wJ(KF, {}); big = wJ(KL, {}); blk = wJ(KB, {}); }
+          if (!Object.keys(data).length) { const b = await fetch(BK + 'data').then(r => r.json()).catch(() => null); if (b && b.data) { data = b.data; save(); } }
+          try { localStorage.setItem('xtcols_bp_alive', '1'); } catch (e) {}
+        }
+        bkOk = true; setTimeout(bkPut, 20000); setInterval(bkPut, 18e4); setTimeout(bkData, 25000); setInterval(bkData, 6e5);
+      })();
+      const who = id => list.find(x => x.id === id) || fav[id] || { id, n: (blk[id] || {}).n || id };
+      const tip = t => { const e = document.createElement('div'); e.id = 'xtc-toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3000); };
+      const WCSS = `#xtc-toast{position:fixed;right:20px;bottom:20px;background:rgba(0,0,0,.8);color:#fff;padding:8px 14px;border-radius:8px;z-index:100001;font-size:14px}
+  #xtc-menu{position:fixed;z-index:100000;min-width:150px;background:#fff;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px 0;font-size:14px;line-height:1.5;color:rgba(0,0,0,.9);transform-origin:0 0}#xtc-menu .hd{padding:6px 14px;color:rgba(0,0,0,.55);font-size:12px;border-bottom:1px solid rgba(0,0,0,.1);margin-bottom:2px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#xtc-menu .it{padding:7px 14px;cursor:pointer}#xtc-menu .it:hover{background:rgba(0,0,0,.05)}#xtc-menu .it.danger{color:#fa5151}#xtc-menu .lst{max-height:320px;overflow:auto}#xtc-menu .row{display:flex;justify-content:space-between;gap:16px;padding:6px 14px}#xtc-menu .row a{color:#1966ff;cursor:pointer}
+  #xtc-pop{position:fixed;z-index:99998;width:1040px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#fff;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.18);padding:16px 18px 12px;font-size:14px;line-height:1.5;color:rgba(0,0,0,.9)}#xtc-pop .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  #xtc-pop .seg{display:inline-flex;background:rgba(0,0,0,.05);border-radius:8px;padding:2px}#xtc-pop .seg span{padding:3px 14px;cursor:pointer;color:rgba(0,0,0,.55)}#xtc-pop .seg span.on{color:rgba(0,0,0,.9);background:#fff;font-weight:500;border-radius:6px}
+  #xtc-pop .tp .gc{display:flex;gap:10px;align-items:flex-start;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.15)}#xtc-pop .tp .gc>div{min-width:0;flex:1}#xtc-pop .tp .gc img{width:64px;height:64px;border-radius:4px;object-fit:cover;flex-shrink:0;background:#444}#xtc-pop .tp .gn,#xtc-pop .tp .vt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#xtc-pop .tp .gn{font-weight:600;color:#fff;-webkit-line-clamp:3}#xtc-pop .tp .pr{display:flex;align-items:baseline;gap:8px;white-space:nowrap}#xtc-pop .tp .pr b{color:#ffc36b;font-size:14px}#xtc-pop .tp .pr .g{min-width:0;overflow:hidden;text-overflow:ellipsis}#xtc-pop .tp .pr em{margin-left:auto;font-style:normal}#xtc-pop .tp .cj{padding:10px 0}#xtc-pop .tp .vb{margin:0 -10px 8px;padding:9px 10px;background:#000}#xtc-pop .tp .vf{display:flex;align-items:center;gap:8px;margin-top:8px}#xtc-pop .tp .vf img{width:30px;height:30px;border-radius:50%;object-fit:cover;flex-shrink:0}#xtc-pop .tp .vn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#xtc-pop .tp .vi{display:flex;flex-direction:column;align-items:center;min-width:32px;font-size:11px;line-height:1.3}#xtc-pop .tp .vi svg{width:17px;height:17px;fill:none;stroke:#fff;stroke-width:1.6;stroke-linejoin:round;margin-bottom:2px}#xtc-pop .met{display:flex;gap:24px;margin-bottom:12px}#xtc-pop .met span{padding:4px 0;cursor:pointer;color:rgba(0,0,0,.55);border-bottom:2px solid transparent}#xtc-pop .met span.on{color:rgba(0,0,0,.9);font-weight:500;border-color:rgba(0,0,0,.9)}#xtc-pop .sum{background:rgba(0,0,0,.03);border-radius:8px;padding:7px 10px;color:rgba(0,0,0,.55);margin-bottom:6px}#xtc-pop .sum b{color:rgba(0,0,0,.9)}#xtc-pop .fan{color:rgba(0,0,0,.55);font-size:12px;margin:-2px 0 10px}#xtc-pop .fan span{display:inline-block;margin-right:14px}#xtc-pop .fan b{color:rgba(0,0,0,.9);font-weight:500}#xtc-pop .lab{color:rgba(0,0,0,.55);font-size:11px;margin-left:4px}#xtc-pop .lab i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 12px;vertical-align:-1px}#xtc-pop .emp{padding:60px 0;text-align:center;color:rgba(0,0,0,.55)}
+  #xtc-pop .xb{cursor:pointer}#xtc-pop .xb>*{transition:opacity .25s}#xtc-pop svg.sel .xb:not(.on)>*{opacity:.22}#xtc-pop .xb.on text{font-weight:700;fill:#1966ff}
+  #xtc-pop .tp{display:none;position:absolute;z-index:4;width:300px;box-sizing:border-box;background:rgba(0,0,0,.8);color:#fff;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.6;box-shadow:0 6px 18px rgba(0,0,0,.25);pointer-events:none}#xtc-pop .tp .t{font-weight:500}#xtc-pop .tp .g{color:rgba(255,255,255,.7)}`;
+      const wcss = () => { if (!document.getElementById('xtc-bp-css2')) { const c = document.createElement('style'); c.id = 'xtc-bp-css2'; c.textContent = WCSS; document.head.appendChild(c); } };
+      const menuOff = () => { const m = document.getElementById('xtc-menu'); if (m) m.remove(); };
+      const menuOn = (x, y, h) => {
+        menuOff(); wcss(); const m = document.createElement('div'); m.id = 'xtc-menu'; m.innerHTML = h; document.body.appendChild(m);
+        m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + 'px';
+        m.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 140, easing: 'cubic-bezier(.2,.9,.3,1)' }); return m;
+      };
+      document.addEventListener('mousedown', e => { if (!e.target.closest || !e.target.closest('#xtc-menu')) menuOff(); }, true);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') { menuOff(); popOff(); } });
+      document.addEventListener('scroll', e => { if (!e.target.closest || !e.target.closest('#xtc-menu')) menuOff(); if (pop.id) popOff(); }, true);   // 只关已弹出的；滚动刚停、鼠标停在昵称上时，晚到的滚动事件不能把正要弹的取消
+      const favTog = id => { const r = who(id); if (fav[id]) delete fav[id]; else fav[id] = Object.assign({}, r, { d: data[id] }); wS(KF, fav); wcss(); tip(fav[id] ? `已收藏「${cn(r)}」` : `已取消收藏「${cn(r)}」`); };
+      const again1 = id => {   // 右键「刷新」/悬停没有逐条数据时：插到最前面重读这一位
+        const r = who(id); if (!r.u) return '这位没有详情页地址，读不到';
+        if (cur && cur.id === id) return ''; if (stopMsg()) return stopMsg(); if (paused()) return '读取已暂停，点「继续」后再试'; 
+        queue = queue.filter(x => x.id !== id); queue.unshift(Object.assign({}, r, { force: 1 })); tClr(timer); timer = tSet(next, 600); return '';
+      };
+      const ctx = e => {
+        const tr = e.target.closest('tr[data-id]'); if (!tr) return; e.preventDefault(); popOff();
+        const id = tr.dataset.id, r = who(id), m = menuOn(e.clientX, e.clientY, `<div class="hd">${wE(cn(r))}</div><div class="it danger" data-m="block">屏蔽该达人</div><div class="it" data-m="refresh">刷新</div><div class="it" data-m="fav">${fav[id] ? '取消收藏' : '收藏'}</div>`);
+        m.onclick = ev => {
+          const k = ev.target.dataset.m; if (!k) return; menuOff();
+          if (k === 'fav') { favTog(id); return wxDraw(); }
+          if (k === 'refresh') { const x = again1(id); tip(x ? x : `正在刷新「${r.n}」…`); return wxDraw(); }
+          blk[id] = { n: cn(r), ts: Date.now() }; wS(KB, blk); queue = queue.filter(x => x.id !== id);
+          tr.style.transition = 'opacity .25s, transform .25s'; tr.style.opacity = '0'; tr.style.transform = 'translateX(30px)'; setTimeout(wxDraw, 260);
+          tip(`已屏蔽「${cn(r)}」，可点上方「已屏蔽」按钮恢复`);
+        };
+      };
+      const blkPanel = b => {
+        const q = b.getBoundingClientRect(), ids = Object.keys(blk).sort((x, y) => blk[y].ts - blk[x].ts);
+        const m = menuOn(q.left, q.bottom + 4, `<div class="hd">已屏蔽的达人（${ids.length}）</div><div class="lst">${ids.map(id => `<div class="row"><span>${wE(blk[id].n || id)}</span><a data-un="${wE(id)}">取消屏蔽</a></div>`).join('')}</div>`);
+        m.onclick = e => { const id = e.target.dataset.un; if (!id) return; delete blk[id]; wS(KB, blk); menuOff(); const r = list.find(x => x.id === id); if (r && need(r) && mode === 'video') { queue.push(r); tClr(timer); timer = tSet(next, 1500); } wxDraw(); const s = host(), n = s && s.querySelector('#xtc-bp [data-a=blk]'); if (n) blkPanel(n); };
+      };
+      const bigEdit = (t, id) => {
+        if (t.querySelector('input')) return; popOff();
+        t.classList.add('edit'); t.innerHTML = `<input maxlength="12" value="${wE(big[id] || '')}" placeholder="输入标签">`; const i = t.querySelector('input'); i.focus(); i.select(); let done = false;
+        const end = ok => { if (done) return; done = true; if (ok) { const v = i.value.trim(); if (v) big[id] = v; else delete big[id]; wS(KL, big); } t.classList.remove('edit'); lastSig = ''; wxDraw(); };
+        i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); end(true); } else if (e.key === 'Escape') end(false); };
+        i.onblur = () => end(true);
+      };
+      const csvOut = () => {
+        const L = view(), S = a => amt(a).replace('¥0', '0');
+        const rows = [['带货者', '抖音号', '等级', '粉丝数', '类目', '城市', '官方标签', '我的标签', '近30天视频结算(官方区间)', '视频GPM(官方区间)', '单条视频结算(官方区间)', '近30天播放', '播放中位', '视频数', '已读视频条数', '有成交条数', '最高一条成交(官方区间)', '直播结算', '橱窗结算', '图文结算', '签约机构', '关联企业', '粉丝画像', '抖音主页']].concat(L.map(r => { const d = data[r.id] || r.d || {}, h = d.t && !d.no; return [r.n, r.id, r.lv || '', r.fans, r.cat.join('/'), r.city, r.tg.join(' '), big[r.id] || '', S(r.vs), S(r.gpm), S(r.one), r.pl, r.pm || '', r.vn, h ? d.n : '', h ? d.so : '', h && d.so ? rng(d.lo, d.hi) : '', S(r.lvs), S(r.wds), S(r.its), d.ag || '', d.co || '', (d.f || []).map(x => x[0] + ' ' + x[1] + '%').join('；'), d.hp || '']; }));
+        const cell = v => { let t = String(v == null ? '' : v); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(x => x.map(cell).join(',')).join('\n')], { type: 'text/csv' })); a.download = `百应达人_${today()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        wcss(); tip(`已导出 ${L.length} 位`);
+      };
+      // 悬停昵称：最新 24 条视频柱状图。没读过的只提示，点了按钮才读
+      const pop = { id: '', el: null, m: 0, only: 0, t1: 0, t2: 0 }, METS = [['播放', 13], ['成交', 0], ['点赞', 7], ['评论', 8], ['转发', 9]];
+      const dim = () => { const s = host(), b = s && s.querySelector('#xtc-bp table'); if (!b) return; b.classList.toggle('dim', !!pop.id); b.querySelectorAll('tr[data-id]').forEach(x => x.classList.toggle('cur', x.dataset.id === pop.id)); };
+      const popOff = () => { clearTimeout(pop.t1); clearTimeout(pop.t2); if (!pop.id) return; pop.id = ''; if (pop.el) pop.el.remove(); pop.el = null; dim(); };
+      const popSoon = () => { clearTimeout(pop.t1); clearTimeout(pop.t2); pop.t2 = setTimeout(popOff, 260); };
+      const over = e => { const n = e.target.closest('.nm'); if (!n || document.getElementById('xtc-menu')) return; const id = n.closest('tr').dataset.id; clearTimeout(pop.t2); clearTimeout(pop.t1); if (pop.id !== id) pop.t1 = setTimeout(() => popOn(id), 250); };
+      const out = e => { if (e.target.closest('.nm')) popSoon(); };
+      const popOn = id => {
+        if (document.getElementById('xtc-menu')) return;   // 右键菜单开着时不弹，否则表格一重画就把菜单顶掉
+        wcss(); if (pop.el) pop.el.remove(); pop.id = id; pop.only = 0;
+        const el = pop.el = document.createElement('div'); el.id = 'xtc-pop'; document.body.appendChild(el);
+        el.onmouseenter = () => clearTimeout(pop.t2); el.onmouseleave = popSoon;
+        el.oncontextmenu = e => { e.preventDefault(); pop.only ^= 1; popFill(); };   // 和星图一样：卡片上点右键切换
+        if (!vids[id] && !(data[id] && data[id].no && fresh(id))) pop.msg = '';
+        else if (noImg(id) && !again1(id) && queue[0] && queue[0].id === id) queue[0].pic = 1;   // 缺商品图：先补这位
+        popFill(); dim(); el.animate([{ opacity: 0, transform: 'translateX(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'ease-out' });
+      };
+      const popFill = () => {
+        const el = pop.el; if (!el) return; const id = pop.id, r = who(id), V = vids[id], all = V ? V.v : [], L = pop.only ? all.filter(x => x[11] > 0) : all, [mn, mi] = METS[pop.m], d = data[id] || r.d, on = cur && cur.id === id, q = queue.some(x => x.id === id);
+        let body = `<div class="emp">${on ? '正在读取，约十几秒…' : q ? '排队中，前面还有人在读…' : V ? '最新视频里没有符合条件的' : d && d.no && fresh(id) ? wE(d.no) : `还没读过这位的逐条视频<br><button class="go">读取（今日已读 ${used()}/${WX_DAY}）</button>`}</div>`;
+        if (L.length) {
+          const a = L.map(x => mi ? x[mi] : x[11] || x[0]), mx = Math.max(...a, 1), p = Math.pow(10, Math.floor(Math.log10(mx))), top = [1, 2, 2.5, 4, 5, 8, 10].map(f => f * p).find(x => x >= mx), avg = a.reduce((x, y) => x + y, 0) / a.length;
+          const Wd = 980, Ht = 330, l = 58, R = 74, T = 40, B = 30, cw = (Wd - l - R) / L.length, ph = Ht - T - B, yy = v => T + ph - v / top * ph;
+          let g = ''; for (let i = 0; i <= 4; i++) g += `<line x1="${l}" x2="${Wd - R}" y1="${yy(top * i / 4)}" y2="${yy(top * i / 4)}" stroke="rgba(0,0,0,.08)"/><text x="${l - 8}" y="${yy(top * i / 4) + 4}" text-anchor="end" fill="rgba(0,0,0,.55)" font-size="11">${W1(top * i / 4)}</text>`;
+          L.forEach((x, i) => {
+            const cx = l + i * cw + cw / 2, bw = Math.min(14, cw * .45), y = yy(a[i]), y2 = mi ? T + ph : yy(x[0]), t = new Date(x[5] * 1000 + 288e5).toISOString(), tx = (dy, s) => `<text x="${cx}" y="${y - dy}" text-anchor="middle" fill="rgba(0,0,0,.9)" font-size="11">${s}</text>`;
+            g += `<g class="xb" data-i="${i}"><rect x="${cx - cw / 2}" y="${T}" width="${cw}" height="${ph + B}" fill="transparent"/><rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(y2 - y, 1)}" rx="1" fill="${x[11] > 0 ? '#1966ff' : '#c4c9ce'}"/>${mi ? tx(5, W1(a[i])) : x[11] || x[0] ? tx(17, num(x[0], false) + '-') + tx(5, x[11] ? num(x[11], false) : '以上') : tx(5, '0')}<text x="${cx}" y="${Ht - B + 16}" text-anchor="middle" fill="rgba(0,0,0,.55)" font-size="10">${x[5] ? t.slice(5, 10) : ''}</text></g>`;
+          });
+          if (mi) g += `<line x1="${l}" x2="${Wd - R}" y1="${yy(avg)}" y2="${yy(avg)}" stroke="#1966ff" stroke-dasharray="3 3"/><text x="${Wd - R + 4}" y="${yy(avg) + 4}" fill="#1966ff" font-size="11">均值${W1(avg)}</text>`;
+          const c = calc([...L]);
+          body = `<div class="sum"><b>结果概览</b>　${mi ? `最新${L.length}条视频中最低${mn} <b>${W1(Math.min(...a))}</b>　最高${mn} <b>${W1(Math.max(...a))}</b>　${mn}均值为 <b>${W1(avg)}</b>　` : ''}有成交 <b>${c.so}/${L.length}</b> 条${mi || !c.so ? '' : `　最高一条 <b>${rng(c.lo, c.hi)}</b>`}</div><div class="lab">${mn}<i style="background:#1966ff"></i>有成交<i style="background:#c4c9ce"></i>没有成交${mi ? '' : '<span style="margin-left:14px">平台只给区间，柱子从下限画到上限</span>'}</div><svg viewBox="0 0 ${Wd} ${Ht}" width="100%" style="display:block">${g}</svg><div class="tp"></div>`;
+        }
+        const info = d && !d.no ? [d.ag !== undefined && `签约机构 <b>${wE(d.ag || '暂无')}</b>`, d.co && `关联企业 <b>${wE(d.co)}</b>`].filter(Boolean).map(x => `<span>${x}</span>`).join('') : '', fans = d && d.f && d.f.length ? `<div class="fan">粉丝画像　${d.f.map(x => `<span>${wE(x[0])} <b>${x[1]}%</b></span>`).join('')}</div>` : '';
+        el.innerHTML = `<div class="hd"><b>${wE(r.n)}${all.length ? ` · 最新${all.length}条视频` : ''}</b><span class="seg" title="在卡片上点鼠标右键可切换"><span data-s="0" class="${pop.only ? '' : 'on'}">全部</span><span data-s="1" class="${pop.only ? 'on' : ''}">只看有成交</span></span></div><div class="met">${METS.map((x, i) => `<span data-k="${i}" class="${i === pop.m ? 'on' : ''}">${x[0]}</span>`).join('')}</div>${info ? `<div class="fan">${info}</div>` : ''}${fans}${body}`;
+        el.onclick = e => { const z = e.target.dataset; if (e.target.classList.contains('go')) { const x = again1(id); if (x) tip(x); popFill(); wxDraw(); } else if (z.k) { pop.m = +z.k; popFill(); } else if (z.s) { pop.only = +z.s; popFill(); } else { const b = e.target.closest('.xb'), x = b && L[b.dataset.i]; if (x && /^\d+$/.test(x[6])) PW.open('https://www.douyin.com/video/' + x[6], '_blank', 'noopener'); } };
+        const tpE = el.querySelector('.tp'), sv = el.querySelector('svg'), pic = (s, x) => /^https:\/\/[\w.-]+\.com\//.test(s) ? `<img referrerpolicy="no-referrer" src="${wE(s)}"${x || ''} onerror="this.remove()">` : '';
+        if (sv && tpE) el.querySelectorAll('.xb').forEach(b => { b.onmouseenter = () => {
+          const x = L[b.dataset.i], set = x[15] || x[12]; el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); b.classList.add('on'); sv.classList.add('sel');
+          tpE.innerHTML = `<div class="gc">${pic(x[10])}<div><div class="gn">${wE(x[3] || '（没挂商品）')}</div><div class="pr">${x[1] ? `<b>¥${x[1]}</b>` : ''}${x[16] > 1 ? `<span class="g">共挂 ${x[16]} 件商品</span>` : ''}</div></div></div><div class="cj">${x[17] === 1 ? '达人未授权成交数据' : x[11] || x[0] ? `本条视频成交 <b>${rng(x[0], x[11])}</b><br><span class="g">其中已结算 ${set ? rng(x[12], x[15]) : '暂无'}</span>` : '本条视频没有成交'}</div><div class="vb"><div class="vt">${wE(x[4] || '（这条视频没有文字标题）')}</div><div class="vf">${pic(r.img)}<span class="vn">${wE(r.n)}</span>${[['M7 10v11H3V10zM7 10l4-8c2 0 3 1.3 3 3l-1 4h6a2 2 0 0 1 2 2.3l-1.3 7.7a2 2 0 0 1-2 2H7', 7, '点赞'], ['M14 4l8 7-8 7v-4C8 14 4.5 16 2 20c.5-6 4-11 12-12z', 9, '转发'], ['M3 4h18v13h-9l-4 4v-4H3z', 8, '评论']].map(y => `<span class="vi" data-n="${y[2]}"><svg viewBox="0 0 24 24"><path d="${y[0]}"/></svg>${W1(x[y[1]])}</span>`).join('')}</div></div><div class="g">播放 ${W1(x[13])}${x[14] ? ` · 时长 ${x[14] >= 60 ? Math.floor(x[14] / 60) + '分' : ''}${x[14] % 60}秒` : ''} · 点击柱子打开视频</div>`; tpE.style.display = 'block';
+          const w = el.getBoundingClientRect(), c = b.children[1].getBoundingClientRect(), z = sv.getBoundingClientRect(), rt = c.left + c.width / 2 < z.left + z.width / 2;
+          tpE.style.left = (rt ? c.right + 12 : c.left - 312) - w.left + 'px'; tpE.style.top = z.top - w.top + 20 + 'px';
+        }; });
+        if (sv && tpE) sv.onmouseleave = () => { sv.classList.remove('sel'); el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); tpE.style.display = 'none'; };
+        const tr = [...document.querySelectorAll('#xtc-bp tr[data-id]')].find(x => x.dataset.id === id), n = tr && tr.querySelector('.nm').getBoundingClientRect();
+        if (n) { el.style.left = Math.max(8, Math.min(n.right + 14, innerWidth - el.offsetWidth - 8)) + 'px'; el.style.top = Math.max(8, Math.min(n.top + n.height / 2 - el.offsetHeight / 2, innerHeight - el.offsetHeight - 8)) + 'px'; }
+      };
+      const click = e => {
+        const t = e.target, b = t.closest('button'), tr = t.closest('tr[data-id]'), id = tr && tr.dataset.id;
+        if (b && b.dataset.f) flt = b.dataset.f;
+        else if (b && b.dataset.o) { const h = heads().find(x => txt(x) === b.dataset.o); if (h) { h.click(); setTimeout(wxDraw, 60); } return; }
+        else if (b && b.dataset.a === 'off') { localStorage.setItem(KM, localStorage.getItem(KM) === '1' ? '0' : '1'); next(); }
+        else if (b && b.dataset.a === 'pause') { if (wJ(KE, '')) { localStorage.removeItem(KE); failRun = 0; wS(KP, 0); } else wS(KP, paused() ? 0 : 1); next(); }
+        else if (b && b.dataset.a === 'swap') swap();
+        else if (b && b.dataset.a === 'csv') return csvOut();
+        else if (b && b.dataset.a === 'blk') return blkPanel(b);
+        else if (b && b.classList.contains('rd')) { const x = again1(id); if (x) { wcss(); tip(x); } }
+        else if (t.dataset && t.dataset.c === 'zero') { hide0 = t.checked; wS(KZ, hide0 ? 1 : 0); }
+        else if (tr && t.classList.contains('big')) return bigEdit(t, id);
+        else if (tr && t.classList.contains('sr')) favTog(id);
+        else if (tr && t.dataset.k === 'talk') return offBtn(id, /^在线沟通$/);
+        else if (tr && t.dataset.k === 'join') return offBtn(id, /达人库/);
+        else if (tr && (t.dataset.k === 'open' || t.classList.contains('nm'))) return openRow(id);
+        else return;
+        wxDraw();
+      };
+      const ago = t => { const m = Math.floor((Date.now() - t) / 6e4); return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : m < 1440 ? Math.floor(m / 60) + ' 小时前' : Math.floor(m / 1440) + ' 天前'; };
+      const wxDraw = () => {
+        const s = host(), show = !!s && (mode === 1 || mode === 3) && list.length > 0, off = localStorage.getItem(KM) === '1'; let el = document.getElementById('xtc-bp');
+        document.documentElement.classList.toggle('xb-on', show && !off);
+        if (!show) { if (el) el.remove(); lastSig = ''; return; }
+        const T = s.querySelector('.select_peoples_table');
+        if (!document.getElementById('xtc-bp-css')) { const c = document.createElement('style'); c.id = 'xtc-bp-css'; c.textContent = CSS + CSS2; document.head.appendChild(c); }
+        if (!el || el.nextElementSibling !== T) { if (el) el.remove(); el = document.createElement('div'); el.id = 'xtc-bp'; el.addEventListener('click', click); el.addEventListener('contextmenu', ctx); el.addEventListener('mouseover', over); el.addEventListener('mouseout', out); el.addEventListener('error', e => { const i = e.target; if (i.dataset && i.dataset.b) { i.src = i.dataset.b; delete i.dataset.b; } }, true); T.parentNode.insertBefore(el, T); lastSig = ''; }
+        const stop = stopMsg(), hold = wJ(KE, '') || paused(), n = queue.length, V = view(), lost = keep && !back && natSig !== keep.sig;
+        const st = err ? '平台返回：' + err : stop ? stop : cur ? `正在读取「${cur.n}」${n ? `，还有 ${n} 位排队` : ''}` : n ? `${paused() ? '已暂停，' : ''}${n} 位排队` : busy ? '正在加载名单…' : '';
+        const h = off ? `<div class="bar"><button class="pri" data-a="off">切到商家视角</button></div>`
+          : `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}<label title="官方写着近30天视频没有结算的隐藏掉；没授权展示的不隐藏"><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天视频 0 结算</label><span class="st">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${st ? wE(st) + ' · ' : ''}今日已读 ${used()}/${WX_DAY}</span>${n || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}${keep ? `<button data-a="swap" title="${lost ? '平台刷新后会清空筛选条件，这里保留的是刷新前那批人' : '保留的是刷新前那批人'}，点这里换成平台现在给的">刷新前的名单（${ago(at)}）· 换一批</button>` : ''}<button data-a="csv">导出 CSV</button><button data-a="off">切回平台原列表</button></div>`
+          + `<div class="scr"><table><tr><th>带货者${thL([[/^粉丝/, '粉丝数']])}</th><th>${thB(/^视频结算总额/, '近30天视频结算')}${thL([[/^视频GPM/, 'GPM']])}</th><th>${thB(/^单视频结算额/, '单条视频结算')}</th><th>${thB(/^视频观看次数/, '近30天播放')}</th><th>${thB(/^视频数/, '视频数')}</th><th title="点「读取」后显示；成交含还没结算的订单">最新24条有成交</th><th>其他渠道结算${thL([[/^直播结算总额/, '直播'], [/^橱窗结算总额/, '橱窗'], [/^图文结算总额/, '图文']])}</th><th>操作</th></tr>${V.map(line).join('') || '<tr><td colspan="8" class="w">没有符合的带货者</td></tr>'}</table></div><div class="end" id="xtc-bp-end">${flt === 'fav' ? '' : lost ? '这是刷新前的名单。要看更多，请点「换一批」' : more ? '往下滑加载更多…' : `已显示全部 ${list.length} 位`}</div>`;
+        if (h !== lastSig && !el.querySelector('.big.edit')) { lastSig = h; el.innerHTML = h; dim(); }
+        const z = document.getElementById('xtc-bp-end'); if (z && !off && z.getBoundingClientRect().top < innerHeight + 700) loadMore();
+      };
+      setInterval(wxDraw, 1000);
+      PW.__xtcBp = { state: () => ({ mode, n: list.length, q: queue.length, cur: cur && cur.n, stop: stopMsg(), used: used(), keep: !!keep, back, more, natSig, lsig }), calc };
+      return;
+    }
+    // ---------- 百应电脑版 结束
     if (!mob) return;
     const BY_CSS = `html.xtc-by #mobileModal{display:none!important}
 html.xtc-by,html.xtc-by body{overflow-x:hidden!important;min-width:0!important}
@@ -1130,7 +1572,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.95';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.96';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
