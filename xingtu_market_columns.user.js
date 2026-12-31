@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.97
+// @version      3.98
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -660,8 +660,8 @@
         return;
       }
 
-      const K = 'xtcols_bp_v1', KF = 'xtcols_bp_fav', KD = 'xtcols_bp_day', KM = 'xtcols_bp_off', KP = 'xtcols_bp_pause', KV = 'xtcols_bp_vids', KB = 'xtcols_bp_block', KL = 'xtcols_bp_big', KZ = 'xtcols_bp_hide0', KS = 'xtcols_bp_last', KQ = 'xtcols_bp_line', KE = 'xtcols_bp_stop', KW = 'xtcols_bp_front', KG = 'xtcols_bp_gh', KO = 'xtcols_bp_others', ME = Math.random().toString(36).slice(2);
-      let data = wJ(K, {}), fav = wJ(KF, {}), vids = {}, blk = wJ(KB, {}), big = wJ(KL, {}), hide0 = wJ(KZ, 0) === 1, list = [], mode = 0, flt = 'all', queue = [], cur = null, frame = null, timer = 0, guard = 0, asking = false, free = null, lastSig = '';
+      const K = 'xtcols_bp_v1', KF = 'xtcols_bp_fav', KD = 'xtcols_bp_day', KM = 'xtcols_bp_off', KP = 'xtcols_bp_pause', KV = 'xtcols_bp_vids', KB = 'xtcols_bp_block', KL = 'xtcols_bp_big', KZ = 'xtcols_bp_hide0', KN = 'xtcols_bp_nat', KS = 'xtcols_bp_last', KQ = 'xtcols_bp_line', KE = 'xtcols_bp_stop', KW = 'xtcols_bp_front', KG = 'xtcols_bp_gh', KO = 'xtcols_bp_others', ME = Math.random().toString(36).slice(2);
+      let data = wJ(K, {}), fav = wJ(KF, {}), vids = {}, blk = wJ(KB, {}), big = wJ(KL, {}), hide0 = wJ(KZ, 0) === 1, natOnly = wJ(KN, 0) === 1, list = [], mode = 0, flt = 'all', queue = [], cur = null, frame = null, timer = 0, guard = 0, asking = false, free = null, lastSig = '';
       const vdb = new Promise(ok => { try { const q = indexedDB.open(KV, 1); q.onupgradeneeded = () => q.result.createObjectStore('v'); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); } catch (e) { ok(null); } });
       const vPut = id => vdb.then(b => { try { b.transaction('v', 'readwrite').objectStore('v').put(vids[id], id); } catch (e) {} });
       vdb.then(b => {
@@ -684,7 +684,7 @@
       const m4 = s => s ? [+s.sale_status || 0, +s.sale_low || 0, +s.sale_high || 0, +s.sale_value || 0] : [2, 0, 0, 0];
       const more1 = a => {   // 列表里自带、弹窗直接显示的，不占额度
         const l = (a.latest_content || {}).latest_video || {}, w = a.author_window || {};
-        return { lt: l.date_create || l.title ? [String(l.title || '').slice(0, 90), l.date_create || '', l.preview_pic || ''] : 0, vpay: m4((a.sale_info || {}).video_total_sales), wo: [w.status === undefined ? 2 : +w.status, +w.order_low || 0, +w.order_high || 0], wp: +w.product_num || 0, kd: (a.author_sale || {}).main_sale_type || '' };
+        return { ts: m4((a.sale_info || {}).total_sales_settle), lt: l.date_create || l.title ? [String(l.title || '').slice(0, 90), l.date_create || '', l.preview_pic || ''] : 0, vpay: m4((a.sale_info || {}).video_total_sales), wo: [w.status === undefined ? 2 : +w.status, +w.order_low || 0, +w.order_high || 0], wp: +w.product_num || 0, kd: (a.author_sale || {}).main_sale_type || '' };
       };
       const row = a => {
         const b = a.author_base || {}, t = a.author_tag || {}, v = a.author_video || {}, s = a.sale_info || {}, why = (t.author_rec_reasons || []).map(r => r && r.reason).filter(Boolean);
@@ -850,9 +850,14 @@
       const rng = (lo, hi) => !hi && lo ? `¥${num(lo, false)}以上` : `¥${num(lo, false)}-${num(hi, false)}`;
       const amt = a => !a || a[0] === 2 ? '-' : a[0] === 1 ? '未授权' : a[3] ? '¥' + num(a[3]) : a[1] || a[2] ? rng(a[1], a[2]) : '¥0', amH = a => { const t = amt(a); return /^¥/.test(t) ? `<b>${t}</b>` : `<span class="w"${t === '未授权' ? ' title="达人没有授权平台展示成交数据"' : ''}>${t}</span>`; };
       const zero = r => !r.vs || r.vs[0] === 2 || r.vs[0] === 0 && !r.vs[1] && !r.vs[2] && !r.vs[3];
+      // Ai预估利润＝达人到手佣金：官方结算区间（全渠道）× 类目佣金 × 0.9（平台抽佣金的 10%）。佣金是估的：官方最低 5%，拿不准的类目往低了取
+      const COS = [[/服饰|内衣|鞋靴|箱包|美妆|个护/, 20], [/食品|饮料/, 12], [/滋补|生鲜|3C|数码|家电|珠宝|文玩|酒类/, 5]], cosOf = r => { const c = (r.cat || [])[0] || '', x = COS.find(y => y[0].test(c)); return x ? x[1] : 10; };
+      const pfT = r => { const a = r.ts; if (!a || a[0] === 2 || a[0] === 1) return amt(a); const k = cosOf(r) * .009, f = v => Math.round(v * k); return amt([0, f(a[1]), f(a[2]), f(a[3])]); };
+      const pfH = r => { const t = pfT(r); return /^¥[^0]|^¥0-/.test(t) ? `<b class="pf">约${t}</b><p>按佣金 ${cosOf(r)}% 估</p>` : `<span class="w">${t}</span>`; };
+      const isNat = r => (r.tg || []).includes('非投放流量占比高');
       const CSS2 = `.xb-on .select_peoples_table{position:absolute!important;left:-9999px!important;top:0!important;width:1200px!important;height:700px!important;overflow:hidden!important;visibility:hidden!important;pointer-events:none!important}
-#xtc-bp button{border-radius:6px}#xtc-bp button[data-f].on{color:#1966ff;border-bottom-color:#1966ff}#xtc-bp th{background:#f7f8fa;font-weight:500;color:rgba(0,0,0,.9);padding:12px 10px;font-size:13px}#xtc-bp th button[data-o]{color:rgba(0,0,0,.9);font-weight:500}#xtc-bp th .t2 button[data-o]{color:rgba(0,0,0,.55);font-weight:400}#xtc-bp td{padding:12px 10px}
-#xtc-bp .lv{font:700 11px Arial;color:#a8703a;background:#fbf0e4;border-radius:3px;padding:1px 5px;margin:0 0 0 6px}#xtc-bp .u p.ct{max-width:240px}#xtc-bp .u p.tg{min-width:0;width:max-content;max-width:270px}#xtc-bp i{background:rgba(25,102,255,.08);color:#1966ff;margin-right:4px}#xtc-bp i.no{background:rgba(0,0,0,.05);color:rgba(0,0,0,.55)}#xtc-bp button.rd{border-color:#1966ff;color:#1966ff;padding:2px 12px;font-size:13px}#xtc-bp .ops .lk{display:inline-block;line-height:24px;margin-right:12px}#xtc-bp .end{padding:14px;text-align:center;color:rgba(0,0,0,.45);font-size:13px}#xtc-bp .bar{margin-bottom:8px}
+#xtc-bp button{border-radius:6px}#xtc-bp button[data-f].on{color:#1966ff;border-bottom-color:#1966ff}#xtc-bp th{background:#f7f8fa;font-weight:500;color:rgba(0,0,0,.9);padding:12px 10px;font-size:13px}#xtc-bp th button[data-o]{color:rgba(0,0,0,.9);font-weight:500}#xtc-bp th .t2 button[data-o]{color:rgba(0,0,0,.55);font-weight:400}#xtc-bp th,#xtc-bp td{padding-left:7px;padding-right:7px}#xtc-bp td{padding-top:12px;padding-bottom:12px}#xtc-bp .u p.tg{max-width:250px}
+#xtc-bp .lv{font:700 11px Arial;color:#a8703a;background:#fbf0e4;border-radius:3px;padding:1px 5px;margin:0 0 0 6px}#xtc-bp .u p.ct{max-width:240px}#xtc-bp .u p.tg{min-width:0;width:max-content;max-width:270px}#xtc-bp i{background:rgba(25,102,255,.08);color:#1966ff;margin-right:4px}#xtc-bp i.no{background:rgba(0,0,0,.05);color:rgba(0,0,0,.55)}#xtc-bp button.rd{border-color:#1966ff;color:#1966ff;padding:2px 12px;font-size:13px}#xtc-bp .ops .lk{display:inline-block;line-height:24px;margin-right:8px}#xtc-bp .end{padding:14px;text-align:center;color:rgba(0,0,0,.45);font-size:13px}#xtc-bp .bar{margin-bottom:8px}
 #xtc-pop .fr{display:flex;align-items:center;gap:20px;background:#f7f8fa;border-radius:8px;padding:10px 12px;margin-bottom:10px}#xtc-pop .fr span{color:rgba(0,0,0,.55);font-size:12px}#xtc-pop .lt{display:flex;gap:10px;align-items:center;width:310px;flex-shrink:0}#xtc-pop .lt>div{min-width:0}#xtc-pop .lt img{width:42px;height:56px;border-radius:4px;object-fit:cover;flex-shrink:0;background:#e5e6eb}#xtc-pop .lt p{margin:2px 0 0;font-size:13px;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#xtc-pop .gr{flex:1;display:flex;justify-content:space-between;gap:14px}#xtc-pop .gr b{display:block;font-weight:600;white-space:nowrap;margin-top:2px}#xtc-pop .gr span{white-space:nowrap}
 #xtc-pop .emp{padding:14px 0 12px!important}#xtc-pop .sk{padding:0!important}#xtc-pop .sk>div{display:flex;align-items:flex-end;justify-content:space-around;height:150px;padding:0 40px;border-bottom:1px solid rgba(0,0,0,.08)}#xtc-pop .sk i{width:14px;background:rgba(25,102,255,.1);border-radius:2px 2px 0 0;animation:xtcSk 1.2s ease-in-out infinite alternate}#xtc-pop .sk p{margin:10px 0 6px}@keyframes xtcSk{to{opacity:.45}}`;
       const bigH = id => `<span class="big${big[id] ? ' has' : ''}" title="${big[id] ? '点击修改' : '点击添加标签'}">${big[id] ? wE(big[id]) : '＋ 标签'}</span>`;
@@ -862,14 +867,14 @@
         const oth = [['直播', r.lvs], ['橱窗', r.wds], ['图文', r.its]].filter(x => x[1] && x[1][0] !== 2 && (x[1][0] === 1 || x[1][1] || x[1][2] || x[1][3])), na = oth.length && oth.every(x => x[1][0] === 1);
         const mcn = d && d.ag ? `<i title="官方详情页写的签约机构">${wE(d.ag)}</i>` : '';
         return `<tr data-id="${wE(r.id)}"${fav[r.id] ? ' class="fav"' : ''}><td><div class="u"><img referrerpolicy="no-referrer" src="${wE(r.img)}" data-b="${wE(r.im2)}"><div><span class="nm" title="${wE(r.n + '\n抖音号：' + r.id + (d && d.co ? '\n关联企业：' + d.co : ''))}">${wE(r.n)}</span>${r.lv ? `<span class="lv">LV${r.lv}</span>` : ''}<span class="sr${fav[r.id] ? ' on' : ''}" title="收藏">${fav[r.id] ? '★' : '☆'}</span><p class="ct">${wE(['粉 ' + num(r.fans), r.cat.join('/'), r.city].filter(Boolean).join(' · '))}</p><p class="tg">${big[r.id] ? bigH(r.id) : ''}${mcn}${r.tg.map(x => `<i class="${/无回复|率低/.test(x) ? 'no' : ''}">${wE(x)}</i>`).join('')}${big[r.id] ? '' : bigH(r.id)}</p></div></div></td>`
-          + `<td>${amH(r.vs)}${r.gpm[0] === 0 && (r.gpm[1] || r.gpm[2]) ? `<p>GPM ${rng(r.gpm[1], r.gpm[2])}</p>` : ''}</td><td>${amH(r.one)}</td><td><b>${num(r.pl)}</b>${r.pm ? `<p>中位 ${num(r.pm)}</p>` : ''}</td><td>${num(r.vn)}</td><td>${sold}</td><td>${na ? '<span class="w">未授权</span>' : oth.length ? oth.map(x => `<p class="c">${x[0]} ${amt(x[1])}</p>`).join('') : '<span class="w">-</span>'}</td>`
+          + `<td>${amH(r.vs)}${r.gpm[0] === 0 && (r.gpm[1] || r.gpm[2]) ? `<p>GPM ${rng(r.gpm[1], r.gpm[2])}</p>` : ''}</td><td>${pfH(r)}</td><td>${amH(r.one)}</td><td><b>${num(r.pl)}</b>${r.pm ? `<p>中位 ${num(r.pm)}</p>` : ''}</td><td>${num(r.vn)}</td><td>${sold}</td><td>${na ? '<span class="w">未授权</span>' : oth.length ? oth.map(x => `<p class="c">${x[0]} ${amt(x[1])}</p>`).join('') : '<span class="w">-</span>'}</td>`
           + `<td class="ops"><span class="lk" data-k="open">详情</span><span class="lk" data-k="talk">在线沟通</span><br><span class="lk" data-k="join">${r.crm ? '已在达人库' : '加入达人库'}</span></td></tr>`;
       };
       // 表头：官方这个页签能排的列才能点，点了就是点官方自己的排序（全站），降 → 升 → 取消
       const thB = (re, t) => { const h = headOf(re), a = dirOf(h); return h ? `<button data-o="${wE(txt(h))}" class="${a ? 'on' : ''}" title="全站排序，和平台原列表同步；依次为从高到低、从低到高、取消">${t}<s>${a === 'ascending' ? '↑' : a ? '↓' : '↕'}</s></button>` : t; };
       const thL = L => { const x = L.filter(y => headOf(y[0])); return x.length ? `<div class="t2">${x.map(y => thB(...y)).join('')}</div>` : ''; };
       const FL = [['all', '全部'], ['tel', '有联系方式'], ['hi', '回复率高'], ['fav', '★ 我的收藏']];
-      const view = () => { let L = (flt === 'fav' ? Object.values(fav) : list).filter(r => !blk[r.id]); if (hide0) L = L.filter(r => !zero(r)); return flt === 'tel' ? L.filter(r => r.tel) : flt === 'hi' ? L.filter(r => r.hi) : L; };
+      const view = () => { let L = (flt === 'fav' ? Object.values(fav) : list).filter(r => !blk[r.id]); if (hide0) L = L.filter(r => !zero(r) && (+r.vn > 0 || r.vs[0] !== 1)); if (natOnly) L = L.filter(isNat); return flt === 'tel' ? L.filter(r => r.tel) : flt === 'hi' ? L.filter(r => r.hi) : L; };
       const host = () => /\/servicehall\/daren-square/.test(location.pathname) && document.querySelector('.select_peoples_table') ? document : null;
       const openRow = id => { const r = who(id); if (r.u) PW.open(`/dashboard/servicehall/daren-profile?uid=${encodeURIComponent(r.u)}&enter_from=1&scene=1&author_type=1`); else tip('这位没有详情页地址，读不到'); };
       const offBtn = (id, re) => {   // 替用户点官方那一行的按钮；这一行不在官方表格里（收藏、上次的名单）就打开详情页
@@ -950,7 +955,7 @@
       };
       const csvOut = () => {
         const L = view(), S = a => amt(a).replace('¥0', '0');
-        const rows = [['带货者', '抖音号', '等级', '粉丝数', '类目', '城市', '官方标签', '我的标签', '近30天视频结算(官方区间)', '视频GPM(官方区间)', '单条视频结算(官方区间)', '近30天播放', '播放中位', '视频数', '已读视频条数', '有成交条数', '最高一条成交(官方区间)', '直播结算', '橱窗结算', '图文结算', '签约机构', '关联企业', '粉丝画像', '抖音主页']].concat(L.map(r => { const d = data[r.id] || r.d || {}, h = d.t && !d.no; return [r.n, r.id, r.lv || '', r.fans, r.cat.join('/'), r.city, r.tg.join(' '), big[r.id] || '', S(r.vs), S(r.gpm), S(r.one), r.pl, r.pm || '', r.vn, h ? d.n : '', h ? d.so : '', h && d.so ? rng(d.lo, d.hi) : '', S(r.lvs), S(r.wds), S(r.its), d.ag || '', d.co || '', (d.f || []).map(x => x[0] + ' ' + x[1] + '%').join('；'), d.hp || '']; }));
+        const rows = [['带货者', '抖音号', '等级', '粉丝数', '类目', '城市', '官方标签', '我的标签', '近30天视频结算(官方区间)', 'Ai预估利润(估算，非官方)', '估算用的佣金%', '视频GPM(官方区间)', '单条视频结算(官方区间)', '近30天播放', '播放中位', '视频数', '已读视频条数', '有成交条数', '最高一条成交(官方区间)', '直播结算', '橱窗结算', '图文结算', '签约机构', '关联企业', '粉丝画像', '抖音主页']].concat(L.map(r => { const d = data[r.id] || r.d || {}, h = d.t && !d.no; return [r.n, r.id, r.lv || '', r.fans, r.cat.join('/'), r.city, r.tg.join(' '), big[r.id] || '', S(r.vs), pfT(r).replace('¥0', '0'), cosOf(r), S(r.gpm), S(r.one), r.pl, r.pm || '', r.vn, h ? d.n : '', h ? d.so : '', h && d.so ? rng(d.lo, d.hi) : '', S(r.lvs), S(r.wds), S(r.its), d.ag || '', d.co || '', (d.f || []).map(x => x[0] + ' ' + x[1] + '%').join('；'), d.hp || '']; }));
         const cell = v => { let t = String(v == null ? '' : v); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
         const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(x => x.map(cell).join(',')).join('\n')], { type: 'text/csv' })); a.download = `百应达人_${today()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         wcss(); tip(`已导出 ${L.length} 位`);
@@ -1022,6 +1027,7 @@
         else if (b && b.dataset.a === 'blk') return blkPanel(b);
         else if (b && b.classList.contains('rd')) { const x = again1(id); if (x) { wcss(); tip(x); } }
         else if (t.dataset && t.dataset.c === 'zero') { hide0 = t.checked; wS(KZ, hide0 ? 1 : 0); }
+        else if (t.dataset && t.dataset.c === 'nat') { natOnly = t.checked; wS(KN, natOnly ? 1 : 0); }
         else if (tr && t.classList.contains('big')) return bigEdit(t, id);
         else if (tr && t.classList.contains('sr')) favTog(id);
         else if (tr && t.dataset.k === 'talk') return offBtn(id, /^在线沟通$/);
@@ -1041,8 +1047,8 @@
         const stop = stopMsg(), hold = wJ(KE, '') || paused(), n = queue.length, V = view(), lost = keep && !back && natSig !== keep.sig;
         const st = err ? '平台返回：' + err : stop ? stop : cur ? `正在读取「${cur.n}」${n ? `，还有 ${n} 位排队` : ''}` : n ? `${paused() ? '已暂停，' : ''}${n} 位排队` : busy ? '正在加载名单…' : '';
         const h = off ? `<div class="bar"><button class="pri" data-a="off">切到商家视角</button></div>`
-          : `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}<label title="官方写着近30天视频没有结算的隐藏掉；没授权展示的不隐藏"><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天视频 0 结算</label><span class="st">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${st ? wE(st) + ' · ' : ''}今日已读 ${used()}/${WX_DAY}</span>${n || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}${keep ? `<button data-a="swap" title="${lost ? '平台刷新后会清空筛选条件，这里保留的是刷新前那批人' : '保留的是刷新前那批人'}，点这里换成平台现在给的">刷新前的名单（${ago(at)}）· 换一批</button>` : ''}<button data-a="csv">导出 CSV</button><button data-a="off">切回平台原列表</button></div>`
-          + `<div class="scr"><table><tr><th>带货者${thL([[/^粉丝/, '粉丝数']])}</th><th>${thB(/^视频结算总额/, '近30天视频结算')}${thL([[/^视频GPM/, 'GPM']])}</th><th>${thB(/^单视频结算额/, '单条视频结算')}</th><th>${thB(/^视频观看次数/, '近30天播放')}</th><th>${thB(/^视频数/, '视频数')}</th><th title="点「读取」后显示；成交含还没结算的订单">最新24条有成交</th><th>其他渠道结算${thL([[/^直播结算总额/, '直播'], [/^橱窗结算总额/, '橱窗'], [/^图文结算总额/, '图文']])}</th><th>操作</th></tr>${V.map(line).join('') || '<tr><td colspan="8" class="w">没有符合的带货者</td></tr>'}</table></div><div class="end" id="xtc-bp-end">${flt === 'fav' ? '' : lost ? '这是刷新前的名单。要看更多，请点「换一批」' : more ? '往下滑加载更多…' : `已显示全部 ${list.length} 位`}</div>`;
+          : `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}<label title="近30天视频没有结算的都隐藏，没发视频又看不到成交的也隐藏；没发新视频但老视频还在出单的、发了视频但没授权展示成交的不隐藏"><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天 0 视频 / 0 结算</label><label title="只留官方标了「非投放流量占比高」的达人：近30天视频自然流量超过 80%。没标的也会隐藏，其中有些只是没到 80%"><input type="checkbox" data-c="nat" ${natOnly ? 'checked' : ''}> 隐藏投流</label><span class="st">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${st ? wE(st) + ' · ' : ''}今日已读 ${used()}/${WX_DAY}</span>${n || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}${keep ? `<button data-a="swap" title="${lost ? '平台刷新后会清空筛选条件，这里保留的是刷新前那批人' : '保留的是刷新前那批人'}，点这里换成平台现在给的">刷新前的名单（${ago(at)}）· 换一批</button>` : ''}<button data-a="csv">导出 CSV</button><button data-a="off">切回平台原列表</button></div>`
+          + `<div class="scr"><table><tr><th>带货者${thL([[/^粉丝/, '粉丝数']])}</th><th>${thB(/^视频结算总额/, '近30天视频结算')}${thL([[/^视频GPM/, 'GPM']])}</th><th title="达人近30天大概到手多少佣金：官方全渠道结算额 × 估的佣金比例，再扣平台抽的 10%。佣金比例按类目估，不是官方数据；没扣机构分成、投流和拍摄成本">Ai预估利润</th><th>${thB(/^单视频结算额/, '单条视频结算')}</th><th>${thB(/^视频观看次数/, '近30天播放')}</th><th>${thB(/^视频数/, '视频数')}</th><th title="点「读取」后显示；成交含还没结算的订单">最新24条有成交</th><th>其他渠道结算${thL([[/^直播结算总额/, '直播'], [/^橱窗结算总额/, '橱窗'], [/^图文结算总额/, '图文']])}</th><th>操作</th></tr>${V.map(line).join('') || '<tr><td colspan="9" class="w">没有符合的带货者</td></tr>'}</table></div><div class="end" id="xtc-bp-end">${flt === 'fav' ? '' : lost ? '这是刷新前的名单。要看更多，请点「换一批」' : more ? '往下滑加载更多…' : `已显示全部 ${list.length} 位`}</div>`;
         if (h !== lastSig && !el.querySelector('.big.edit')) { lastSig = h; el.innerHTML = h; dim(); }
         const z = document.getElementById('xtc-bp-end'); if (z && !off && z.getBoundingClientRect().top < innerHeight + 700) loadMore();
       };
@@ -1588,7 +1594,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.97';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.98';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
