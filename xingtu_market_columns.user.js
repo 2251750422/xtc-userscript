@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.101
+// @version      3.102
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -780,7 +780,7 @@
           if (!j || j.code !== 0 || !j.data) { err = (j && (j.msg || j.message)) || '没有返回数据'; if (first) nat++; wxDraw(); return; }
           err = ''; more = !!j.data.has_more; const L = (j.data.list || []).map(row), sig = sigOf(q), ty = +q.type || 1;
           if (first) {
-            natSig = sig; lastQ = { type: ty }; nat++;
+            natSig = sig; lastQ = { type: ty }; nat++; setTimeout(fltTick, 700);
             if (keep && (back || sig === keep.sig)) { const has = new Set(list.map(r => r.id)); add(L.filter(r => has.has(r.id))); return wxDraw(); }   // 刷新网页后条件没变：继续显示上次那批
             keep = null; list = []; add(L); at = Date.now(); lsig = sig; mode = ty; if (flt === 'fav') flt = 'all';
           } else if (!keep || sig === keep.sig) add(L);
@@ -812,6 +812,36 @@
           }
         } catch (e) {}
         natBusy = 0; wxDraw(); if (!ok) { wcss(); tip('没点成官方的「视频非推广流量占比」筛选，请在上方筛选区手动选'); }
+      };
+      // 刷新后恢复筛选：平台一刷新就把筛选清空。平时记下「已筛选」那一排，刷新后替用户点回去；点不回去的写明，不假装已筛
+      const KFL = 'xtcols_bp_flt', sh = x => txt(x).replace(/\s+/g, ''); let fltSt = 0;
+      const chipBox = () => { let b = [...document.querySelectorAll('.quick-filter *')].filter(x => !x.childElementCount && sh(x) === '重置筛选').pop(); while (b && b !== document.body && !/^已筛选/.test(sh(b))) b = b.parentElement; return b && b !== document.body ? b : null; };
+      const chips = () => { if (!document.querySelector('.quick-filter')) return null; const b = chipBox(); return b ? [...new Set([...b.querySelectorAll('button')].map(sh).filter(t => t && t !== '重置筛选' && t !== '已筛选'))] : []; };
+      const ddAny = () => [...document.querySelectorAll('.aurora-select-dropdown')].filter(e => e.offsetParent && !/hidden/.test(e.className)).pop();
+      const ddShut = async b => { ['mousedown', 'mouseup', 'click'].forEach(k => document.body.dispatchEvent(new MouseEvent(k, { bubbles: true }))); for (let i = 0; i < 10 && ddAny(); i++) await nap(200); if (ddAny()) { b.click(); await nap(400); } };
+      const putF = async c => {
+        const i = c.search(/[:：]/), n = i < 0 ? c : c.slice(0, i), vs = i < 0 ? null : c.slice(i + 1).split('，').filter(Boolean), box = chipBox(), out = x => !box || !box.contains(x);
+        const leaf = (root, t) => [...root.querySelectorAll('*')].filter(x => !x.childElementCount && sh(x) === t && out(x))[0], hit = e => (e.closest('button') || e).click();
+        if (!vs) { const e = leaf(document.querySelector('.quick-filter'), n); if (e) { hit(e); await nap(1200); } return; }   // 开关类：结算率高、回复率高…
+        const row = [...document.querySelectorAll('.square-filter-item')].find(r => { const l = r.querySelector('label,.aurora-form-item-label'); return l && sh(l) === n; });
+        if (row) { for (const v of vs) { const e = leaf(row, v); if (e) { hit(e); await nap(1200); } } return; }   // 成排的标签：内容类型…
+        const e = leaf(document.querySelector('.quick-filter'), n), b = e && e.closest('button'); if (!b) return;   // 下拉类：粉丝指数、结算总额…
+        b.click(); for (let k = 0; k < 15 && !ddAny(); k++) await nap(200);
+        for (const v of vs) { const d = ddAny(), it = d && [...d.querySelectorAll('[class*=option]')].filter(x => sh(x) === v).pop(); if (!it) continue; const o = it.closest('[aria-selected],.aurora-select-item-option,[class*=option-selected]') || it; if (!(/selected/.test(o.className) || o.getAttribute('aria-selected') === 'true')) { it.click(); await nap(900); } }
+        await ddShut(b);
+      };
+      const fltBack = async sv => {
+        const ex = [...document.querySelectorAll('.quick-filter-button-enums-btn')].filter(b => /展开/.test(sh(b))); ex.forEach(b => b.click()); await nap(800);
+        for (const c of sv) { try { if (!(chips() || []).includes(c)) await putF(c); } catch (e) {} }
+        for (let i = 0; i < 15 && busy; i++) await nap(200); await nap(600);
+        const now = chips() || [], miss = sv.filter(c => !now.includes(c));
+        ex.forEach(b => /收起/.test(sh(b)) && b.click());
+        tip(miss.length ? '这些筛选没能自动恢复，请手动选：' + miss.join('；') : '已恢复刷新前的筛选'); return now;
+      };
+      const fltTick = async () => {
+        if (fltSt === 1) return; const now = chips(); if (!now) return;
+        if (fltSt === 0) { const sv = wJ(KFL, []); fltSt = 2; if (sv.length && !now.length) { fltSt = 1; let r = now; try { r = await fltBack(sv); } catch (e) {} fltSt = 2; wS(KFL, r); wxDraw(); return; } }
+        wS(KFL, now);
       };
       const loadMore = () => {   // 替官方表格滚到底，由官方自己请求下一页
         if (!more || back || err || auto > 2 || busy && Date.now() - busy < 8000 || flt === 'fav' || keep && natSig !== keep.sig) return;
@@ -1029,11 +1059,12 @@
           const x = L[b.dataset.i], set = x[15] || x[12]; el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); b.classList.add('on'); sv.classList.add('sel');
           tpE.innerHTML = `<div class="gc">${pic(x[10])}<div><div class="gn">${wE(x[3] || '（没挂商品）')}</div><div class="pr">${x[1] ? `<b>¥${x[1]}</b>` : ''}${x[16] > 1 ? `<span class="g">共挂 ${x[16]} 件商品</span>` : ''}</div></div></div><div class="cj">${x[17] === 1 ? '达人未授权成交数据' : x[11] || x[0] ? `本条视频成交 <b>${rng(x[0], x[11])}</b><br><span class="g">其中已结算 ${set ? rng(x[12], x[15]) : '暂无'}</span>` : '本条视频没有成交'}</div><div class="vb"><div class="vt">${wE(x[4] || '（这条视频没有文字标题）')}</div><div class="vf">${pic(r.img)}<span class="vn">${wE(r.n)}</span>${[['M7 10v11H3V10zM7 10l4-8c2 0 3 1.3 3 3l-1 4h6a2 2 0 0 1 2 2.3l-1.3 7.7a2 2 0 0 1-2 2H7', 7, '点赞'], ['M14 4l8 7-8 7v-4C8 14 4.5 16 2 20c.5-6 4-11 12-12z', 9, '转发'], ['M3 4h18v13h-9l-4 4v-4H3z', 8, '评论']].map(y => `<span class="vi" data-n="${y[2]}"><svg viewBox="0 0 24 24"><path d="${y[0]}"/></svg>${W1(x[y[1]])}</span>`).join('')}</div></div><div class="g">播放 ${W1(x[13])}${x[14] ? ` · 时长 ${x[14] >= 60 ? Math.floor(x[14] / 60) + '分' : ''}${x[14] % 60}秒` : ''} · 点击柱子打开视频</div>`; tpE.style.display = 'block';
           const w = el.getBoundingClientRect(), c = b.children[1].getBoundingClientRect(), z = sv.getBoundingClientRect(), rt = c.left + c.width / 2 < z.left + z.width / 2;
-          tpE.style.left = (rt ? c.right + 12 : c.left - 312) - w.left + 'px'; tpE.style.top = z.top - w.top + 20 + 'px';
+          const k = el._k || 1; tpE.style.left = (rt ? (c.right - w.left) / k + 12 : (c.left - w.left) / k - 312) + 'px'; tpE.style.top = (z.top - w.top) / k + 20 + 'px';
         }; });
         if (sv && tpE) sv.onmouseleave = () => { sv.classList.remove('sel'); el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); tpE.style.display = 'none'; };
         const tr = [...document.querySelectorAll('#xtc-bp tr[data-id]')].find(x => x.dataset.id === id), n = tr && tr.querySelector('.nm').getBoundingClientRect();
-        if (n) { el.style.left = Math.max(8, Math.min(n.right + 14, innerWidth - el.offsetWidth - 8)) + 'px'; el.style.top = Math.max(8, Math.min(n.top + n.height / 2 - el.offsetHeight / 2, innerHeight - el.offsetHeight - 8)) + 'px'; }
+        if (n) { el.style.zoom = ''; const k = Math.min(.85, (innerWidth - 16) / el.offsetWidth, (innerHeight - 16) / el.offsetHeight), W = el.offsetWidth * k, H = el.offsetHeight * k; el.style.zoom = el._k = k;   // 弹窗整体缩小一档；窗口再小就继续缩到整个放得下
+          el.style.left = Math.max(8, Math.min(n.right + 14, innerWidth - W - 8)) / k + 'px'; el.style.top = Math.max(8, Math.min(n.top + n.height / 2 - H / 2, innerHeight - H - 8)) / k + 'px'; }
       };
       const click = e => {
         const t = e.target, b = t.closest('button'), tr = t.closest('tr[data-id]'), id = tr && tr.dataset.id;
@@ -1613,7 +1644,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.101';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.102';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
