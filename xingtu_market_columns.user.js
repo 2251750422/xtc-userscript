@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.102
+// @version      3.103
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -815,8 +815,8 @@
       };
       // 刷新后恢复筛选：平台一刷新就把筛选清空。平时记下「已筛选」那一排，刷新后替用户点回去；点不回去的写明，不假装已筛
       const KFL = 'xtcols_bp_flt', sh = x => txt(x).replace(/\s+/g, ''); let fltSt = 0;
-      const chipBox = () => { let b = [...document.querySelectorAll('.quick-filter *')].filter(x => !x.childElementCount && sh(x) === '重置筛选').pop(); while (b && b !== document.body && !/^已筛选/.test(sh(b))) b = b.parentElement; return b && b !== document.body ? b : null; };
-      const chips = () => { if (!document.querySelector('.quick-filter')) return null; const b = chipBox(); return b ? [...new Set([...b.querySelectorAll('button')].map(sh).filter(t => t && t !== '重置筛选' && t !== '已筛选'))] : []; };
+      const chipBox = () => { const r = [...document.querySelectorAll('.quick-filter *')].filter(x => !x.childElementCount && sh(x) === '重置筛选').pop(), c = r && r.closest('[class*=col]'); return c && c.previousElementSibling; };   // 真实页面：一行三格＝「已筛选」｜各条件标签（带关闭图标）｜重置筛选
+      const chips = () => { if (!document.querySelector('.quick-filter')) return null; const b = chipBox(); return b ? [...new Set([...b.querySelectorAll('[class*=tag-close]')].map(x => sh(x.parentElement)).filter(Boolean))] : []; };
       const ddAny = () => [...document.querySelectorAll('.aurora-select-dropdown')].filter(e => e.offsetParent && !/hidden/.test(e.className)).pop();
       const ddShut = async b => { ['mousedown', 'mouseup', 'click'].forEach(k => document.body.dispatchEvent(new MouseEvent(k, { bubbles: true }))); for (let i = 0; i < 10 && ddAny(); i++) await nap(200); if (ddAny()) { b.click(); await nap(400); } };
       const putF = async c => {
@@ -1644,7 +1644,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.102';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.103';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
