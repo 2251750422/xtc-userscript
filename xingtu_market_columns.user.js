@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.104
+// @version      3.105
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -830,18 +830,19 @@
         for (const v of vs) { const d = ddAny(), it = d && [...d.querySelectorAll('[class*=option]')].filter(x => sh(x) === v).pop(); if (!it) continue; const o = it.closest('[aria-selected],.aurora-select-item-option,[class*=option-selected]') || it; if (!(/selected/.test(o.className) || o.getAttribute('aria-selected') === 'true')) { it.click(); await nap(900); } }
         await ddShut(b);
       };
-      const fltBack = async sv => {
-        const ex = [...document.querySelectorAll('.quick-filter-button-enums-btn')].filter(b => /展开/.test(sh(b))); ex.forEach(b => b.click()); await nap(800);
+      const fltBack = async (sv, ty) => {
+        if (ty && ty !== lastQ.type) { const t = tabEl(ty); if (t) { t.click(); await nap(1500); for (let i = 0; i < 15 && busy; i++) await nap(200); } }   // 先切回刷新前的页签（视频达人…），再点条件
+        const ex = [...document.querySelectorAll('.quick-filter-button-enums-btn')].filter(b => /展开/.test(sh(b))); if (sv.length) { ex.forEach(b => b.click()); await nap(800); }
         for (const c of sv) { try { if (!(chips() || []).includes(c)) await putF(c); } catch (e) {} }
         for (let i = 0; i < 15 && busy; i++) await nap(200); await nap(600);
-        const now = chips() || [], miss = sv.filter(c => !now.includes(c));
+        const now = chips() || [], miss = sv.filter(c => !now.includes(c)); if (ty && ty !== lastQ.type) miss.unshift(TABS[ty] + '页签');
         ex.forEach(b => /收起/.test(sh(b)) && b.click());
         tip(miss.length ? '这些筛选没能自动恢复，请手动选：' + miss.join('；') : '已恢复刷新前的筛选'); return now;
       };
       const fltTick = async () => {
         if (fltSt === 1) return; const now = chips(); if (!now) return;
-        if (fltSt === 0) { const sv = wJ(KFL, []); fltSt = 2; if (sv.length && !now.length) { fltSt = 1; let r = now; try { r = await fltBack(sv); } catch (e) {} fltSt = 2; wS(KFL, r); wxDraw(); return; } }
-        wS(KFL, now);
+        if (fltSt === 0) { const o = wJ(KFL, {}), sv = o.c || [], ty = +o.t || 0, lost = sv.length && !now.length; fltSt = 2; if (lost || !now.length && ty && ty !== lastQ.type) { fltSt = 1; natBusy = 1; wxDraw(); let r = now; try { r = await fltBack(lost ? sv : [], ty); } catch (e) {} fltSt = 2; natBusy = 0; wS(KFL, { c: r, t: lastQ.type }); wxDraw(); return; } }
+        wS(KFL, { c: now, t: lastQ.type });
       };
       const loadMore = () => {   // 替官方表格滚到底，由官方自己请求下一页
         if (!more || back || err || auto > 2 || busy && Date.now() - busy < 8000 || flt === 'fav' || keep && natSig !== keep.sig) return;
@@ -1644,7 +1645,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.104';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.105';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
