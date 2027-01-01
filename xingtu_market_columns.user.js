@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.105
+// @version      3.106
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -770,7 +770,7 @@
       }
 
       // ---- 列表：跟着页面自己的请求走。第 1 页是新名单，后面的页往下接；换了条件之后才到的旧结果丢掉 ----
-      let gen = 0, busy = 0, more = false, err = '', nat = 0, natSig = '', lsig = '', lastQ = {}, keep = null, back = true, at = 0, lastS = '', lmAt = 0, auto = 0;
+      let gen = 0, busy = 0, more = false, err = '', nat = 0, natSig = '', lsig = '', lastQ = {}, keep = null, back = true, at = 0, lastS = '', lastK = '', lmAt = 0, auto = 0;
       const sigOf = q => JSON.stringify(Object.keys(q).filter(k => !/^(page|refresh|search_id|page_size|size|ewid)$/.test(k) && !/token|bogus|^_|verify|^fp$|^msToken$/i.test(k)).sort().map(k => [k, q[k]]));
       const add = L => { const by = new Map(list.map(r => [r.id, r])); for (const r of L) { const o = by.get(r.id); if (o) { for (const k of ['u', 'img', 'ts', 'lt', 'vpay', 'wo', 'wp', 'kd']) o[k] = r[k]; } else { by.set(r.id, r); list.push(r); } } };
       function feed(q) {
@@ -859,7 +859,7 @@
       // ---- 刷新网页后保持原样：页签、排序、筛选条件的指纹和这批人都存到本机。页签和排序替用户点回去；官方的筛选条件刷新后会清空，这时保留上次那批人并注明 ----
       const lastGet = () => { let o = null; try { o = JSON.parse(sessionStorage.getItem(KS)); } catch (e) {} return o || wJ(KS, null); };
       const lastPut = () => {
-        if (back || !lsig || !list.length || !host()) return; const o = { type: mode, ord: keep ? keep.ord : sorted(), sig: lsig, at, flt, list: list.slice(0, 200) }, x = JSON.stringify(o); if (x === lastS) return; lastS = x;
+        if (back || !lsig || !list.length || !host()) return; const ord = keep ? keep.ord : sorted(), k = [mode, ord, lsig, at, flt, list.length, list[0] && list[0].id].join('|'); if (k === lastK) return; lastK = k; const x = JSON.stringify({ type: mode, ord, sig: lsig, at, flt, list: list.slice(0, 200) }); lastS = x;
         try { sessionStorage.setItem(KS, x); localStorage.setItem(KS, x); } catch (e) {}
       };
       const restore = async () => {
@@ -911,13 +911,14 @@
 #xtc-pop .fr{display:flex;align-items:center;gap:20px;background:#f7f8fa;border-radius:8px;padding:10px 12px;margin-bottom:10px}#xtc-pop .fr span{color:rgba(0,0,0,.55);font-size:12px}#xtc-pop .lt{display:flex;gap:10px;align-items:center;width:310px;flex-shrink:0}#xtc-pop .lt>div{min-width:0}#xtc-pop .lt img{width:42px;height:56px;border-radius:4px;object-fit:cover;flex-shrink:0;background:#e5e6eb}#xtc-pop .lt p{margin:2px 0 0;font-size:13px;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#xtc-pop .gr{flex:1;display:flex;justify-content:space-between;gap:14px}#xtc-pop .gr b{display:block;font-weight:600;white-space:nowrap;margin-top:2px}#xtc-pop .gr span{white-space:nowrap}
 #xtc-pop .emp{padding:14px 0 12px!important}#xtc-pop .sk{padding:0!important}#xtc-pop .sk>div{display:flex;align-items:flex-end;justify-content:space-around;height:150px;padding:0 40px;border-bottom:1px solid rgba(0,0,0,.08)}#xtc-pop .sk i{width:14px;background:rgba(25,102,255,.1);border-radius:2px 2px 0 0;animation:xtcSk 1.2s ease-in-out infinite alternate}#xtc-pop .sk p{margin:10px 0 6px}@keyframes xtcSk{to{opacity:.45}}`;
       const bigH = id => `<span class="big${big[id] ? ' has' : ''}" title="${big[id] ? '点击修改' : '点击添加标签'}">${big[id] ? wE(big[id]) : '＋ 标签'}</span>`;
-      const line = r => {
+      const LM = new WeakMap(), line = r => { const d = data[r.id] || r.d, now = Date.now(), k = [d && [d.t, d.no, d.n, d.so, d.lo, d.hi, d.au, d.ag, d.co, d.no ? fresh(r.id) : 0, now - d.t > 864e5 ? Math.floor((now - d.t) / 6e4) : 0], cur && cur.id === r.id, queue.some(x => x.id === r.id), fav[r.id] ? 1 : 0, big[r.id] || '', r.crm ? 1 : 0].join('|'), m = LM.get(r); if (m && m[0] === k) return m[1]; const h = line0(r); LM.set(r, [k, h]); return h; };
+      const line0 = r => {
         const d = data[r.id] || r.d, has = d && !d.no, q = queue.some(x => x.id === r.id), st = cur && cur.id === r.id ? '正在读取…' : q ? '排队中…' : d && d.no && fresh(r.id) ? d.no : '';
         const sold = st ? `<span class="w">${wE(st)}</span>` : has ? (d.n ? `<b>${d.so}</b> / ${d.n} 条<p>${d.so ? '最高一条 ' + rng(d.lo, d.hi) : d.au ? '未授权' : '都没有成交'}</p>${Date.now() - d.t > 864e5 ? `<p>${ago(d.t)}读取</p>` : ''}` : '<span class="w">没有视频</span>') : `<button class="rd" title="打开这位的官方详情页读一次，算 1 位今日额度">读取</button>`;
         const oth = [['直播', r.lvs], ['橱窗', r.wds], ['图文', r.its]].filter(x => x[1] && x[1][0] !== 2 && (x[1][0] === 1 || x[1][1] || x[1][2] || x[1][3])), na = oth.length && oth.every(x => x[1][0] === 1);
         const mcn = d && d.ag ? `<i title="官方详情页写的签约机构">${wE(d.ag)}</i>` : '';
         return `<tr data-id="${wE(r.id)}"${fav[r.id] ? ' class="fav"' : ''}><td><div class="u"><img referrerpolicy="no-referrer" src="${wE(r.img)}" data-b="${wE(r.im2)}"><div><span class="nm" title="${wE(r.n + '\n抖音号：' + r.id + (d && d.co ? '\n关联企业：' + d.co : ''))}">${wE(r.n)}</span>${r.lv ? `<span class="lv">LV${r.lv}</span>` : ''}<span class="sr${fav[r.id] ? ' on' : ''}" title="收藏">${fav[r.id] ? '★' : '☆'}</span><p class="ct">${wE(['粉 ' + num(r.fans), r.cat.join('/'), r.city].filter(Boolean).join(' · '))}</p><p class="tg">${big[r.id] ? bigH(r.id) : ''}${mcn}${r.tg.map(x => `<i class="${/无回复|率低/.test(x) ? 'no' : ''}">${wE(x)}</i>`).join('')}${big[r.id] ? '' : bigH(r.id)}</p></div></div></td>`
-          + `<td>${amH(r.vs)}${r.gpm[0] === 0 && (r.gpm[1] || r.gpm[2]) ? `<p>GPM ${rng(r.gpm[1], r.gpm[2])}</p>` : ''}</td><td>${pfH(r)}</td><td>${amH(r.one)}</td><td><b>${num(r.pl)}</b>${r.pm ? `<p>中位 ${num(r.pm)}</p>` : ''}</td><td>${num(r.vn)}</td><td>${sold}</td><td>${na ? '<span class="w">未授权</span>' : oth.length ? oth.map(x => `<p class="c">${x[0]} ${amt(x[1])}</p>`).join('') : '<span class="w">-</span>'}</td>`
+          + `<td>${amH(r.vs)}</td><td>${pfH(r)}</td><td>${amH(r.one)}</td><td>${amH(r.gpm)}</td><td>${num(r.vn)}</td><td>${sold}</td><td>${na ? '<span class="w">未授权</span>' : oth.length ? oth.map(x => `<p class="c">${x[0]} ${amt(x[1])}</p>`).join('') : '<span class="w">-</span>'}</td>`
           + `<td class="ops"><span class="lk" data-k="open">详情</span><span class="lk" data-k="talk">在线沟通</span><br><span class="lk" data-k="join">${r.crm ? '已在达人库' : '加入达人库'}</span></td></tr>`;
       };
       // 表头：官方这个页签能排的列才能点，点了就是点官方自己的排序（全站），降 → 升 → 取消
@@ -1005,7 +1006,7 @@
       };
       const csvOut = () => {
         const L = view(), S = a => amt(a).replace('¥0', '0');
-        const rows = [['带货者', '抖音号', '等级', '粉丝数', '类目', '城市', '官方标签', '我的标签', '近30天视频结算(官方区间)', 'Ai预估利润(估算，非官方)', '估算用的佣金%', '视频GPM(官方区间)', '单条视频结算(官方区间)', '近30天播放', '播放中位', '视频数', '已读视频条数', '有成交条数', '最高一条成交(官方区间)', '直播结算', '橱窗结算', '图文结算', '签约机构', '关联企业', '粉丝画像', '抖音主页']].concat(L.map(r => { const d = data[r.id] || r.d || {}, h = d.t && !d.no; return [r.n, r.id, r.lv || '', r.fans, r.cat.join('/'), r.city, r.tg.join(' '), big[r.id] || '', S(r.vs), pfT(r).replace('¥0', '0'), cosOf(r), S(r.gpm), S(r.one), r.pl, r.pm || '', r.vn, h ? d.n : '', h ? d.so : '', h && d.so ? rng(d.lo, d.hi) : '', S(r.lvs), S(r.wds), S(r.its), d.ag || '', d.co || '', (d.f || []).map(x => x[0] + ' ' + x[1] + '%').join('；'), d.hp || '']; }));
+        const rows = [['带货者', '抖音号', '等级', '粉丝数', '类目', '城市', '官方标签', '我的标签', '近30天视频结算(官方区间)', 'Ai预估利润(估算，非官方)', '估算用的佣金%', '千次播放成交(视频GPM，官方区间)', '单条视频结算(官方区间)', '近30天播放', '播放中位', '视频数', '已读视频条数', '有成交条数', '最高一条成交(官方区间)', '直播结算', '橱窗结算', '图文结算', '签约机构', '关联企业', '粉丝画像', '抖音主页']].concat(L.map(r => { const d = data[r.id] || r.d || {}, h = d.t && !d.no; return [r.n, r.id, r.lv || '', r.fans, r.cat.join('/'), r.city, r.tg.join(' '), big[r.id] || '', S(r.vs), pfT(r).replace('¥0', '0'), cosOf(r), S(r.gpm), S(r.one), r.pl, r.pm || '', r.vn, h ? d.n : '', h ? d.so : '', h && d.so ? rng(d.lo, d.hi) : '', S(r.lvs), S(r.wds), S(r.its), d.ag || '', d.co || '', (d.f || []).map(x => x[0] + ' ' + x[1] + '%').join('；'), d.hp || '']; }));
         const cell = v => { let t = String(v == null ? '' : v); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
         const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(x => x.map(cell).join(',')).join('\n')], { type: 'text/csv' })); a.download = `百应达人_${today()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         wcss(); tip(`已导出 ${L.length} 位`);
@@ -1099,7 +1100,7 @@
         const st = err ? '平台返回：' + err : stop ? stop : cur ? `正在读取「${cur.n}」${n ? `，还有 ${n} 位排队` : ''}` : n ? `${paused() ? '已暂停，' : ''}${n} 位排队` : busy ? '正在加载名单…' : '';
         const h = off ? `<div class="bar"><button class="pri" data-a="off">切到商家视角</button></div>`
           : `<div class="bar">${FL.map(([k, t]) => `<button data-f="${k}" class="${flt === k ? 'on' : ''}">${t}</button>`).join('')}<label title="近30天视频没有结算的都隐藏，没发视频又看不到成交的也隐藏；没发新视频但老视频还在出单的、发了视频但没授权展示成交的不隐藏"><input type="checkbox" data-c="zero" ${hide0 ? 'checked' : ''}> 隐藏近30天 0 视频 / 0 结算</label><label title="替你点官方筛选「视频非推广流量占比」的 90%以上，由平台在全站里筛；取消勾选会一起取消"><input type="checkbox" data-c="nat" ${natBusy ? 'disabled' : ''} ${(natBusy ? natBusy > 0 : natOn(lsig)) ? 'checked' : ''}> 隐藏投流${natBusy ? '（正在筛选…）' : ''}</label><span class="st">${newVer ? `<a class="upd" href="${WX_UPD}" target="_blank">有新版 v${newVer}，点此更新</a>　` : ''}${st ? wE(st) + ' · ' : ''}今日已读 ${used()}/${WX_DAY}</span>${n || hold ? `<button data-a="pause">${hold ? '继续' : '暂停'}</button>` : ''}${Object.keys(blk).length ? `<button data-a="blk">已屏蔽 ${Object.keys(blk).length} 人</button>` : ''}${keep ? `<button data-a="swap" title="${lost ? '平台刷新后会清空筛选条件，这里保留的是刷新前那批人' : '保留的是刷新前那批人'}，点这里换成平台现在给的">刷新前的名单（${ago(at)}）· 换一批</button>` : ''}<button data-a="csv">导出 CSV</button><button data-a="off">切回平台原列表</button></div>`
-          + `<div class="scr"><table><tr><th>带货者${thL([[/^粉丝/, '粉丝数']])}</th><th>${thB(/^视频结算总额/, '近30天视频结算')}${thL([[/^视频GPM/, 'GPM']])}</th><th title="达人近30天大概到手多少佣金：官方全渠道结算额 × 估的佣金比例，再扣平台抽的 10%。佣金比例按类目估，不是官方数据；没扣机构分成、投流和拍摄成本">Ai预估利润</th><th>${thB(/^单视频结算额/, '单条视频结算')}</th><th>${thB(/^视频观看次数/, '近30天播放')}</th><th>${thB(/^视频数/, '视频数')}</th><th title="点「读取」后显示；成交含还没结算的订单">最新24条有成交</th><th>其他渠道结算${thL([[/^直播结算总额/, '直播'], [/^橱窗结算总额/, '橱窗'], [/^图文结算总额/, '图文']])}</th><th>操作</th></tr>${V.map(line).join('') || '<tr><td colspan="9" class="w">没有符合的带货者</td></tr>'}</table></div><div class="end" id="xtc-bp-end">${flt === 'fav' ? '' : lost ? '这是刷新前的名单。要看更多，请点「换一批」' : more ? '往下滑加载更多…' : `已显示全部 ${list.length} 位`}</div>`;
+          + `<div class="scr"><table><tr><th>带货者${thL([[/^粉丝/, '粉丝数']])}</th><th>${thB(/^视频结算总额/, '近30天视频结算')}</th><th title="达人近30天大概到手多少佣金：官方全渠道结算额 × 估的佣金比例，再扣平台抽的 10%。佣金比例按类目估，不是官方数据；没扣机构分成、投流和拍摄成本">Ai预估利润</th><th>${thB(/^单视频结算额/, '单条视频结算')}</th><th title="官方的视频 GPM：视频每被播放 1000 次，卖出多少钱。越高说明内容越能卖货">${thB(/^视频GPM/, '千次播放成交')}</th><th>${thB(/^视频数/, '视频数')}</th><th title="点「读取」后显示；成交含还没结算的订单">最新24条有成交</th><th>其他渠道结算${thL([[/^直播结算总额/, '直播'], [/^橱窗结算总额/, '橱窗'], [/^图文结算总额/, '图文']])}</th><th>操作</th></tr>${V.map(line).join('') || '<tr><td colspan="9" class="w">没有符合的带货者</td></tr>'}</table></div><div class="end" id="xtc-bp-end">${flt === 'fav' ? '' : lost ? '这是刷新前的名单。要看更多，请点「换一批」' : more ? '往下滑加载更多…' : `已显示全部 ${list.length} 位`}</div>`;
         if (h !== lastSig && !el.querySelector('.big.edit')) { lastSig = h; el.innerHTML = h; dim(); }
         const z = document.getElementById('xtc-bp-end'); if (z && !off && z.getBoundingClientRect().top < innerHeight + 700) loadMore();
       };
@@ -1645,7 +1646,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.105';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.106';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
