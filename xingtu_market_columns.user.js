@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.109
+// @version      3.110
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -1669,7 +1669,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.109';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.110';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -3194,7 +3194,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   function paidGuess(v) {
     if (!v || [v.play, v.comment, v.danmu, v.like].some(x => x == null || x === '')) return '';   // 有一项没取到就不判断，不能当 0
     const p = vn(v.play), c = vn(v.comment), n = c + vn(v.danmu), l = vn(v.like);
-    if (p < 5e4 || n / p >= 5e-4 || l / p >= 0.01) return '';   // v3.109：评论为 0 也判断（以前当成关评论区跳过，漏掉了 88 万播放 0 评论 0 弹幕的），理由里写明
+    if (p < 5e4 || n / p >= 5e-4 || l / p >= 0.01) return '';   // v3.110：评论为 0 也判断（以前当成关评论区跳过，漏掉了 88 万播放 0 评论 0 弹幕的），理由里写明
     return `推测投流：${SW(p)}播放，评论＋弹幕只有 ${n} 条（每万次播放 ${(n / p * 1e4).toFixed(1)} 条），点赞率 ${(l / p * 100).toFixed(2)}%${c ? '' : '；评论为 0，也可能是关了评论区'}`;
   }
   const homeVid = v => ({ aid: v.id, item_id: v.bv_id, video_id: v.bv_id, item_title: v.title, cover: String(v.cover || '').replace(/^http:/, 'https:'), play: (v.cnt_info || {}).play, danmu: (v.cnt_info || {}).danmaku, comment: (v.cnt_info || {}).reply, like: (v.cnt_info || {}).thumb_up, duration: v.duration, create_time: v.pubtime });
@@ -3991,7 +3991,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   html.xtc-mob .layout-wrapper,html.xtc-mob .content-wrapper-outer,html.xtc-mob .content-cooperate-wrapper,html.xtc-mob .cooperate-inner,html.xtc-mob .cooperate-page,html.xtc-mob .new-upper-index-wrapper,html.xtc-mob .search-upper-wrapper,html.xtc-mob .search-upper-wrapper>div{min-width:0!important;width:100%!important;max-width:100vw!important;margin-left:0!important;margin-right:0!important;box-sizing:border-box}
   html.xtc-mob .cooperate-page,html.xtc-mob .search-upper-wrapper{padding:8px 10px!important}
   html.xtc-mob .nav-wrapper,html.xtc-mob .cooperate-header,html.xtc-mob .ai-chat-helper,html.xtc-mob .adx-chat-entry-icon,html.xtc-mob .upload-btn{display:none!important}
-  html.xtc-mob .favorites-list-select,html.xtc-mob .search-input-wrapper{position:static!important;transform:none!important}html.xtc-mob .search-input-wrapper{margin-bottom:8px}
+  html.xtc-mob .favorites-list-select,html.xtc-mob .search-input-wrapper{position:static!important;transform:none!important}html.xtc-mob .search-input-wrapper{margin-bottom:8px}html.xtc-mob .content-cooperate-wrapper{padding-top:0!important}html.xtc-mob .cooperate-inner{padding-top:8px!important}html.xtc-mob .favorites-new-tag{display:none!important}
   html.xtc-mob .square-module>.flex-start{flex-direction:column!important;align-items:flex-start!important;width:100%!important}html.xtc-mob .square-module .industries{width:100%!important;flex-wrap:wrap!important;gap:6px}html.xtc-mob .square-module .divider{margin:8px 0!important;height:1px!important}
   html.xtc-mob .square-module .drop-select{width:auto!important;white-space:nowrap}html.xtc-mob .square-module .drop-select *{white-space:nowrap}html.xtc-mob .search-input-drop input{min-width:70px!important;width:0!important;flex:1 1 0!important}html.xtc-mob .search-input-wrapper{flex-wrap:wrap!important;gap:8px}html.xtc-mob .search-input-drop,html.xtc-mob .search-input-drop>.bd-input,html.xtc-mob .favorites-list-select,html.xtc-mob .favorites-list-select>.bd-select{width:100%!important;flex:1 1 100%!important}html.xtc-mob .square-module>div>.flex-start-top>div>div{width:auto!important;flex:0 0 auto!important}html.xtc-mob .search-input-type-item{padding:0 7px!important}
   html.xtc-mob .search-upper-wrapper>div:not(.search-input-wrapper){display:flex;flex-wrap:wrap;gap:8px}
