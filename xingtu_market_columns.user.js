@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         星图短视频广场·收入视角列
 // @namespace    feishu-claude
-// @version      3.108
+// @version      3.109
 // @updateURL    https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @downloadURL  https://raw.githubusercontent.com/2251750422/xtc-userscript/main/xingtu_market_columns.user.js
 // @description  星图找达人 + B站花火找UP主：列改为 达人信息 / MCN / 客户 / 客单价 / 近30天销量·投稿数 / 月收入估算 / CPM
@@ -501,9 +501,10 @@
     const popSoon = () => { clearTimeout(pop.t1); clearTimeout(pop.t2); pop.t2 = setTimeout(popOff, 260); };
     const over = e => { const n = e.target.closest('.nm'); if (!n || document.getElementById('xtc-menu')) return; const id = n.closest('tr').dataset.id; clearTimeout(pop.t2); clearTimeout(pop.t1); if (pop.id !== id) pop.t1 = setTimeout(() => popOn(id), 250); };
     const out = e => { if (e.target.closest('.nm')) popSoon(); };
+    document.addEventListener('mousemove', e => { if (!pop.id || !e.target.closest) return; if (e.target.closest('.nm, #xtc-pop')) { pop.gone = 0; return; } if (!pop.gone) { pop.gone = 1; popSoon(); } }, true);   // 表格重画会把鼠标底下的昵称换掉，这时移开收不到 mouseout，弹窗会一直挂着：鼠标一动发现已不在昵称/弹窗上就关
     const popOn = id => {
       if (document.getElementById('xtc-menu')) return;   // 右键菜单开着时不弹，否则表格一重画就把菜单顶掉
-      wcss(); if (pop.el) pop.el.remove(); pop.id = id; pop.only = 0;
+      wcss(); if (pop.el) pop.el.remove(); pop.id = id; pop.only = 0; pop.gone = 0;
       const el = pop.el = document.createElement('div'); el.id = 'xtc-pop'; document.body.appendChild(el);
       el.onmouseenter = () => clearTimeout(pop.t2); el.onmouseleave = popSoon;
       el.oncontextmenu = e => { e.preventDefault(); pop.only ^= 1; popFill(); };   // 和星图一样：卡片上点右键切换
@@ -883,6 +884,7 @@
         if (await until(() => nat && host(), 20000)) {
           let ok = true;
           if (o.type !== lastQ.type) { const t = tabEl(o.type); ok = !!t && await act(() => t.click()); }
+          if (ok && o.ord && o.ord[0] && (wJ(KFL, {}).c || []).length) { await nap(1200); await until(() => fltSt === 2 && !busy, 60000); await nap(600); }   // v3.109 排序放在最后点：平台一改筛选条件就把排序清掉，先点排序会白点
           if (ok && o.ord && o.ord[0]) for (let i = 0; i < 3 && !give; i++) { const h = heads().find(x => txt(x) === o.ord[0]); if (!h || dirOf(h) === o.ord[1] || !await act(() => h.click())) break; }
         }
         ['pointerdown', 'keydown'].forEach(k => PW.removeEventListener(k, yieldTo, true)); back = false; wxDraw();
@@ -1032,9 +1034,10 @@
       const popSoon = () => { clearTimeout(pop.t1); clearTimeout(pop.t2); pop.t2 = setTimeout(popOff, 260); };
       const over = e => { const n = e.target.closest('.nm'); if (!n || document.getElementById('xtc-menu')) return; const id = n.closest('tr').dataset.id; clearTimeout(pop.t2); clearTimeout(pop.t1); if (pop.id !== id) pop.t1 = setTimeout(() => popOn(id), 250); };
       const out = e => { if (e.target.closest('.nm')) popSoon(); };
+      document.addEventListener('mousemove', e => { if (!pop.id || !e.target.closest) return; if (e.target.closest('.nm, #xtc-pop')) { pop.gone = 0; return; } if (!pop.gone) { pop.gone = 1; popSoon(); } }, true);   // 表格重画会把鼠标底下的昵称换掉，这时移开收不到 mouseout，弹窗会一直挂着：鼠标一动发现已不在昵称/弹窗上就关
       const popOn = id => {
         if (document.getElementById('xtc-menu')) return;   // 右键菜单开着时不弹，否则表格一重画就把菜单顶掉
-        wcss(); if (pop.el) pop.el.remove(); popAutoOff(); pop.id = id; pop.only = 0;
+        wcss(); if (pop.el) pop.el.remove(); popAutoOff(); pop.id = id; pop.only = 0; pop.gone = 0;
         const el = pop.el = document.createElement('div'); el.id = 'xtc-pop'; document.body.appendChild(el);
         el.onmouseenter = () => clearTimeout(pop.t2); el.onmouseleave = popSoon;
         el.oncontextmenu = e => { e.preventDefault(); pop.only ^= 1; popFill(); };   // 和星图一样：卡片上点右键切换
@@ -1078,8 +1081,8 @@
         el.onclick = e => { const z = e.target.dataset; if (e.target.classList.contains('go')) { const x = again1(id); if (x) tip(x); popFill(); wxDraw(); } else if (z.k) { pop.m = +z.k; popFill(); } else if (z.s) { pop.only = +z.s; popFill(); } else { const b = e.target.closest('.xb'), x = b && L[b.dataset.i]; if (x && /^\d+$/.test(x[6])) PW.open('https://www.douyin.com/video/' + x[6], '_blank', 'noopener'); } };
         const tpE = el.querySelector('.tp'), sv = el.querySelector('svg'), pic = (s, x) => /^https:\/\/[\w.-]+\.com\//.test(s) ? `<img referrerpolicy="no-referrer" src="${wE(s)}"${x || ''} onerror="this.remove()">` : '';
         if (sv && tpE) el.querySelectorAll('.xb').forEach(b => { b.onmouseenter = () => {
-          const x = L[b.dataset.i], set = x[15] || x[12], e1 = x[16] <= 1 && x[11] > 0 && estN(x[1], x[0], x[11]), ev = e1 ? `　销量 <b>${estT(e1)}</b> ${EST}` : x[16] > 1 && x[11] > 0 ? '　<span class="g">挂了多件商品，销量估不了</span>' : '', gp = gd && x[3] && (gd.p || []).find(p => p[0] === String(x[3]).slice(0, 80)); el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); b.classList.add('on'); sv.classList.add('sel');
-          tpE.innerHTML = `<div class="gc">${pic(x[10])}<div><div class="gn">${wE(x[3] || '（没挂商品）')}</div><div class="pr">${x[1] ? `<b>¥${x[1]}</b>` : ''}${x[16] > 1 ? `<span class="g">共挂 ${x[16]} 件商品</span>` : ''}</div></div></div><div class="cj">${x[17] === 1 ? '达人未授权成交数据' : x[11] || x[0] ? `本条视频成交 <b>${rng(x[0], x[11])}</b>${ev}<br><span class="g">其中已结算 ${set ? rng(x[12], x[15]) : '暂无'}</span>${x[13] > 0 && pm === 1 ? `<br><span class="g">每千次播放成交 约¥${num(Math.round(lev(x)), false)} ${EST}${hot(x) ? ` <b style="color:#ff9a4d">★ 高杠杆</b>（均值 ¥${num(Math.round(lvA), false)}）` : ''}</span>` : ''}${gp ? `<br><span class="g">这个商品近30天（这位达人全部视频）：成交 ${gAmt(gp)}${gVol(gp) === '-' ? '' : '，销量 ' + gVol(gp)}</span>` : ''}` : '本条视频没有成交'}</div><div class="vb"><div class="vt">${wE(x[4] || '（这条视频没有文字标题）')}</div><div class="vf">${pic(r.img)}<span class="vn">${wE(r.n)}</span>${[['M7 10v11H3V10zM7 10l4-8c2 0 3 1.3 3 3l-1 4h6a2 2 0 0 1 2 2.3l-1.3 7.7a2 2 0 0 1-2 2H7', 7, '点赞'], ['M14 4l8 7-8 7v-4C8 14 4.5 16 2 20c.5-6 4-11 12-12z', 9, '转发'], ['M3 4h18v13h-9l-4 4v-4H3z', 8, '评论']].map(y => `<span class="vi" data-n="${y[2]}"><svg viewBox="0 0 24 24"><path d="${y[0]}"/></svg>${W1(x[y[1]])}</span>`).join('')}</div></div><div class="g">播放 ${W1(x[13])}${x[14] ? ` · 时长 ${x[14] >= 60 ? Math.floor(x[14] / 60) + '分' : ''}${x[14] % 60}秒` : ''} · 点击柱子打开视频</div>`; tpE.style.display = 'block';
+          const x = L[b.dataset.i], set = x[15] || x[12], e1 = x[16] <= 1 && x[11] > 0 && estN(x[1], x[0], x[11]), ev = e1 ? `<em>卖了 ${estT(e1)} ${EST}</em>` : x[16] > 1 && x[11] > 0 ? '<em class="g">件数算不准</em>' : '', gp = gd && x[3] && (gd.p || []).find(p => p[0] === String(x[3]).slice(0, 80)); el.querySelectorAll('.xb.on').forEach(y => y.classList.remove('on')); b.classList.add('on'); sv.classList.add('sel');
+          tpE.innerHTML = `<div class="gc">${pic(x[10])}<div><div class="gn">${wE(x[3] || '（没挂商品）')}</div><div class="pr">${x[1] ? `<b>¥${x[1]}</b>` : ''}${x[16] > 1 ? `<span class="g">共挂 ${x[16]} 件商品</span>` : ''}${ev}</div></div></div><div class="cj">${x[17] === 1 ? '达人未授权成交数据' : x[11] || x[0] ? `本条视频成交 <b>${rng(x[0], x[11])}</b><br><span class="g">其中已结算 ${set ? rng(x[12], x[15]) : '暂无'}</span>${x[13] > 0 && pm === 1 ? `<br><span class="g">每千次播放成交 约¥${num(Math.round(lev(x)), false)} ${EST}${hot(x) ? ` <b style="color:#ff9a4d">★ 高杠杆</b>（均值 ¥${num(Math.round(lvA), false)}）` : ''}</span>` : ''}${gp ? `<br><span class="g">这个商品近30天（这位达人全部视频）：成交 ${gAmt(gp)}${gVol(gp) === '-' ? '' : '，销量 ' + gVol(gp)}</span>` : ''}` : '本条视频没有成交'}</div><div class="vb"><div class="vt">${wE(x[4] || '（这条视频没有文字标题）')}</div><div class="vf">${pic(r.img)}<span class="vn">${wE(r.n)}</span>${[['M7 10v11H3V10zM7 10l4-8c2 0 3 1.3 3 3l-1 4h6a2 2 0 0 1 2 2.3l-1.3 7.7a2 2 0 0 1-2 2H7', 7, '点赞'], ['M14 4l8 7-8 7v-4C8 14 4.5 16 2 20c.5-6 4-11 12-12z', 9, '转发'], ['M3 4h18v13h-9l-4 4v-4H3z', 8, '评论']].map(y => `<span class="vi" data-n="${y[2]}"><svg viewBox="0 0 24 24"><path d="${y[0]}"/></svg>${W1(x[y[1]])}</span>`).join('')}</div></div><div class="g">播放 ${W1(x[13])}${x[14] ? ` · 时长 ${x[14] >= 60 ? Math.floor(x[14] / 60) + '分' : ''}${x[14] % 60}秒` : ''} · 点击柱子打开视频</div>`; tpE.style.display = 'block';
           const w = el.getBoundingClientRect(), c = b.children[1].getBoundingClientRect(), z = sv.getBoundingClientRect(), rt = c.left + c.width / 2 < z.left + z.width / 2;
           const k = el._k || 1; tpE.style.left = (rt ? (c.right - w.left) / k + 12 : (c.left - w.left) / k - 312) + 'px'; tpE.style.top = (z.top - w.top) / k + 20 + 'px';
         }; });
@@ -1666,7 +1669,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   // GitHub API：令牌只在这里拼进请求头
   const ghFetch = (path, opt = {}) => gmFetch('https://api.github.com' + path, Object.assign({ cache: 'no-store' }, opt, { headers: Object.assign({ Authorization: 'Bearer ' + ghTok(), Accept: 'application/vnd.github+json' }, opt.body ? { 'content-type': 'application/json' } : {}, opt.headers || {}) }));
   // 手机（触屏 + 小屏）走移动版：列表变卡片、点名字出底部面板、点两下才打开、长按出菜单
-  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.108';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
+  const XTC_VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '3.109';   // GM_info 在 @grant none 下也有；拿不到时用这个（每次发版跟着 @version 改）
   const MOB = (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches) && Math.min(screen.width, screen.height) < 820;
   if (MOB) document.documentElement.classList.add('xtc-mob');
   // v3.63 电脑后台扫描：tools/xingtu/robot/robot.js 在电脑上的无窗口 Chrome 里打开花火、先设 __xtcRobot 再注入本插件；手机点「完整扫描」交给它扫（手机关浏览器、锁屏也不停）
@@ -3191,7 +3194,7 @@ html.xtc-by .xtc-tc tbody td:not(:first-child):has(img) :not(:has(img)){white-sp
   function paidGuess(v) {
     if (!v || [v.play, v.comment, v.danmu, v.like].some(x => x == null || x === '')) return '';   // 有一项没取到就不判断，不能当 0
     const p = vn(v.play), c = vn(v.comment), n = c + vn(v.danmu), l = vn(v.like);
-    if (p < 5e4 || n / p >= 5e-4 || l / p >= 0.01) return '';   // v3.108：评论为 0 也判断（以前当成关评论区跳过，漏掉了 88 万播放 0 评论 0 弹幕的），理由里写明
+    if (p < 5e4 || n / p >= 5e-4 || l / p >= 0.01) return '';   // v3.109：评论为 0 也判断（以前当成关评论区跳过，漏掉了 88 万播放 0 评论 0 弹幕的），理由里写明
     return `推测投流：${SW(p)}播放，评论＋弹幕只有 ${n} 条（每万次播放 ${(n / p * 1e4).toFixed(1)} 条），点赞率 ${(l / p * 100).toFixed(2)}%${c ? '' : '；评论为 0，也可能是关了评论区'}`;
   }
   const homeVid = v => ({ aid: v.id, item_id: v.bv_id, video_id: v.bv_id, item_title: v.title, cover: String(v.cover || '').replace(/^http:/, 'https:'), play: (v.cnt_info || {}).play, danmu: (v.cnt_info || {}).danmaku, comment: (v.cnt_info || {}).reply, like: (v.cnt_info || {}).thumb_up, duration: v.duration, create_time: v.pubtime });
